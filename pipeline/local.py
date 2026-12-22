@@ -79,6 +79,8 @@ def save_review(directory, batch, approved):
 
 def approved_rows(directory, batch, skip_review=False):
     rows = candidate_rows(batch)
+    if skip_review and rows and batch.get('selectionMode') == 'review':
+        raise ValueError('These are review-only candidates. Review them, or rerun with -SkipReview to use strict automatic selection.')
     if skip_review: return [dict(h, selection='automatic') for h in rows]
     if not rows: return []
     review = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
@@ -89,17 +91,18 @@ def approved_rows(directory, batch, skip_review=False):
     return [dict(h, selection='human-reviewed') for h in rows if h['id'] in approved]
 
 
-def stage_batch(cloud, cfg, max_videos):
-    matches = discovery.discover(cfg)
+def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_review=True):
+    matches = discovery.discover(cfg) if matches is None else matches
     ledger = cloud.read('processing/state.json', private=True, default={'videos': {}})
     # A deliberate local run can retry failed GitHub downloads immediately.
-    selected = [m for m in matches if ledger['videos'].get(m['videoId'], {}).get('status') != 'complete'
+    selected = [m for m in matches if (reprocess or ledger['videos'].get(m['videoId'], {}).get('status') != 'complete')
                 and (m.get('duration') or 0) <= cfg['maxVideoSeconds']][:max_videos]
     if not selected:
         print('No new eligible recordings. Website unchanged.'); return None
     directory = BATCHES / (datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
     directory.mkdir(parents=True)
-    batch = dict(schemaVersion=1, createdAt=now(), config=cfg, matches=selected, results={})
+    batch = dict(schemaVersion=1, createdAt=now(), config=cfg, matches=selected, results={},
+                 reprocess=reprocess, selectionMode='review' if for_review else 'automatic')
     write_json(directory / 'batch.json', batch)
     print(f'Batch: {directory}', flush=True)
     for index, match in enumerate(selected):
@@ -107,7 +110,7 @@ def stage_batch(cloud, cfg, max_videos):
         print(f"[{index+1}/{len(selected)}] {match['tournament']}: " + ' vs '.join(p['name'] for p in match['players']), flush=True)
         result = dict(status='failed', attemptedAt=now(), pipelineVersion=cfg['pipelineVersion'])
         try:
-            rows = analyze_match(StagingStore(directory, cloud), match, work, cfg)
+            rows = analyze_match(StagingStore(directory, cloud), match, work, cfg, for_review=for_review)
             result.update(status='complete', highlights=rows, completedAt=now())
         except Exception as error:
             print(f'{video_id}: {type(error).__name__}: {error}', flush=True)
@@ -135,7 +138,7 @@ def publish_batch(cloud, directory, batch, skip_review=False):
     ledger = cloud.read('processing/state.json', private=True, default={'videos': {}})
     approved_ids = {h['id'] for h in rows}
     for video_id, result in batch['results'].items():
-        if ledger['videos'].get(video_id, {}).get('status') == 'complete': continue
+        if ledger['videos'].get(video_id, {}).get('status') == 'complete' and not batch.get('reprocess'): continue
         ledger['videos'][video_id] = {k: v for k, v in result.items() if k != 'highlights'}
         ledger['videos'][video_id]['publishedHighlights'] = sum(h['id'] in approved_ids for h in result.get('highlights', []))
     count = cloud.publish(rows, ledger, batch['config'])
@@ -154,13 +157,14 @@ def local_store():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['update', 'review', 'publish', 'check'])
+    parser.add_argument('action', choices=['update', 'reprocess', 'resume', 'review', 'publish', 'check'])
     parser.add_argument('--max-videos', type=int, default=20, choices=range(1, 21))
-    parser.add_argument('--batch', type=Path)
+    parser.add_argument('--batch', type=Path, action='append', default=[])
     parser.add_argument('--skip-review', action='store_true')
     args = parser.parse_args()
-    if args.skip_review and args.action not in ('update', 'publish'): parser.error('--skip-review applies to update/publish')
-    if args.action in ('review', 'publish') and not args.batch: parser.error('--batch is required')
+    if args.skip_review and args.action not in ('update', 'reprocess', 'resume', 'publish'): parser.error('--skip-review does not apply to this action')
+    if args.action in ('review', 'publish', 'resume') and len(args.batch) != 1: parser.error('Exactly one --batch is required')
+    if args.action == 'reprocess' and not args.batch: parser.error('Give one or more old --batch folders to reprocess')
     with exclusive_update():
         if args.action == 'check':
             cloud = local_store()
@@ -168,21 +172,26 @@ def main():
             cloud.read('processing/state.json', private=True)
             print(f"Google login and both buckets readable. {len(feed['highlights'])} live highlights. No changes made.")
             return
-        directory = args.batch
-        if args.action == 'update':
-            if args.batch: parser.error('Use review/publish to resume a batch')
+        directory = args.batch[0] if args.batch else None
+        if args.action in ('update', 'reprocess'):
+            if args.action == 'update' and args.batch: parser.error('Use resume to finish a pending batch or reprocess to analyze old recordings again')
             pending = [p for p in BATCHES.glob('*/batch.json') if not json.loads(p.read_text(encoding='utf-8')).get('publishedAt')]
             if pending: raise RuntimeError(f'An unpublished batch exists. Resume it with -Action review -Batch "{pending[0].parent}", then -Action publish; do not redownload it.')
             cloud = local_store()
-            directory = stage_batch(cloud, config(), args.max_videos)
+            matches = None
+            if args.action == 'reprocess':
+                matches = list({m['videoId']:m for path in args.batch for m in load_batch(path)[1]['matches']}.values())
+                if len(matches) > args.max_videos: parser.error('Increase --max-videos to include every recording in the chosen batches')
+            directory = stage_batch(cloud, config(), args.max_videos, matches=matches,
+                reprocess=args.action == 'reprocess', for_review=not args.skip_review)
             if directory is None: return
         directory, batch = load_batch(directory)
         if batch.get('publishedAt'): print('This batch was already published.'); return
-        if args.action in ('update', 'review') and not args.skip_review and candidate_rows(batch):
+        if args.action in ('update', 'reprocess', 'resume', 'review') and not args.skip_review and candidate_rows(batch):
             from pipeline.review import review_batch
             review_batch(directory, batch)
-        if args.action in ('update', 'publish'):
-            publish_batch(cloud if args.action == 'update' else local_store(), directory, batch, args.skip_review)
+        if args.action in ('update', 'reprocess', 'resume', 'publish'):
+            publish_batch(cloud if args.action in ('update', 'reprocess') else local_store(), directory, batch, args.skip_review)
 
 
 if __name__ == '__main__':

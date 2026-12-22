@@ -9,12 +9,12 @@ import urllib.request
 
 from pipeline import local
 from pipeline.review import create_server
-from pipeline.selection import automatic_highlights
+from pipeline.selection import automatic_highlights, review_highlights
 
 
 class PocketGateTests(unittest.TestCase):
     def result(self, point):
-        tracks = [dict(id=i, samples=[[0, .5, 1]], colour=[0]*13, white=w) for i, w in [(0, 1), (1, 0)]]
+        tracks = [dict(id=i, samples=[[j/30, .5+j*.005, 1] for j in range(20)], colour=[0]*13, white=w) for i, w in [(0, 1), (1, 0)]]
         pot = dict(trackId=1, cueTrackId=0, tags=['long-pot'], contactSeparation=.02,
             objectInitial=point, objectStart=1, cueStart=.5, contactTime=1, time=2, score=100,
             cueDistance=1.8, objectDistance=1.5, pocket=[1, 2])
@@ -41,6 +41,25 @@ class PocketGateTests(unittest.TestCase):
     def test_missing_or_nonfinite_initial_position_rejected(self):
         for point in [None, [float('nan'),.5], [1,2,3]]: self.assertEqual(self.select(point), [])
 
+    def test_partial_visibility_reaches_review_but_not_automatic_publication(self):
+        result=self.result([.5,.5]);result['clearFraction']=.873
+        with patch('pipeline.selection.reliable_track',return_value=True),patch('pipeline.selection.tracker.pot_evidence',return_value=None):
+            self.assertEqual(automatic_highlights(result),[])
+            candidates=review_highlights(result)
+        self.assertEqual(len(candidates),1);self.assertTrue(candidates[0]['reviewWarnings'])
+
+    def test_object_only_long_pot_can_be_reviewed_without_claiming_a_kick(self):
+        result=self.result([.5,.5]);result['clearFraction']=.694
+        result['pots'][0].update(cueTrackId=None,contactInferred=True,contactSeparation=None,measurementScope='object-only')
+        result['pots'][0]['tags']=['long-pot']
+        self.assertEqual(len(review_highlights(result)),1)
+        self.assertEqual(automatic_highlights(result),[])
+
+    def test_review_keeps_pocket_and_break_exclusions(self):
+        self.assertEqual(review_highlights(self.result([.05,.05])),[])
+        result=self.result([.5,.5]);result['accepted']=False
+        self.assertEqual(review_highlights(result),[])
+
 
 class Store:
     def __init__(self): self.uploads=[]; self.publications=[]; self.writes=[]
@@ -54,7 +73,7 @@ def match(video):
     return dict(videoId=video, tournament='Test tournament', tournamentId='123', players=[dict(id='a', name='Alice')])
 
 
-def fixture_analyze(store, match, directory, cfg):
+def fixture_analyze(store, match, directory, cfg, **kwargs):
     (directory / 'source.mp4').write_bytes(b'disposable recording')
     rows=[]
     for i in range(2):
@@ -106,6 +125,7 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(rows,[]); self.assertEqual(ledger['videos']['fresh000000']['status'],'complete')
 
     def test_skip_review_does_not_claim_human_review(self):
+        self.batch['selectionMode']='automatic'
         local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
         self.assertTrue(all(h['selection']=='automatic' for h in self.store.publications[0][0]))
 
@@ -115,14 +135,39 @@ class LocalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'changed'): local.approved_rows(self.directory,self.batch)
 
     def test_failed_upload_does_not_publish_or_mark_batch_published(self):
+        self.batch['selectionMode']='automatic'
         with patch.object(self.store,'upload',side_effect=OSError('offline')):
             with self.assertRaises(OSError): local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
         self.assertEqual(self.store.publications,[]); self.assertNotIn('publishedAt',self.batch)
 
     def test_missing_media_validated_before_any_upload(self):
+        self.batch['selectionMode']='automatic'
         local.media_path(self.directory,'posters/fresh000000-1.jpg').unlink()
         with self.assertRaisesRegex(ValueError,'Missing'): local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
         self.assertEqual(self.store.uploads,[])
+
+    def test_review_candidates_cannot_be_published_by_bypassing_review(self):
+        with self.assertRaisesRegex(ValueError,'review-only'):
+            local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
+        self.assertEqual(self.store.uploads,[]);self.assertEqual(self.store.publications,[])
+
+    def test_explicit_reprocess_revisits_completed_video_without_resetting_cloud_state(self):
+        with patch('pipeline.local.analyze_match',side_effect=fixture_analyze) as analyze:
+            directory=local.stage_batch(self.store,self.cfg,1,matches=[match('alreadydone0')],reprocess=True)
+        _,batch=local.load_batch(directory)
+        self.assertEqual(len(batch['results']['alreadydone0']['highlights']),2)
+        self.assertTrue(batch['reprocess']);self.assertTrue(analyze.call_args.kwargs['for_review'])
+        self.assertEqual(self.store.publications,[])
+        local.save_review(directory,batch,[])
+        local.publish_batch(self.store,directory,batch)
+        self.assertEqual(self.store.publications[0][1]['videos']['alreadydone0']['pipelineVersion'],'2')
+
+    def test_analysis_failure_is_not_recorded_as_complete(self):
+        with patch('pipeline.local.analyze_match',side_effect=ValueError('No shots detected')):
+            directory=local.stage_batch(self.store,self.cfg,1,matches=[match('failed00000')])
+        _,batch=local.load_batch(directory)
+        self.assertEqual(batch['results']['failed00000']['status'],'failed')
+        self.assertEqual(self.store.publications,[])
 
     def test_staged_paths_cannot_escape_batch(self):
         for name in ['../secret','clips/../../secret','clips/..\\secret','daily-challenge/test']:

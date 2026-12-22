@@ -1,7 +1,7 @@
 param(
-    [ValidateSet('update', 'review', 'publish', 'check')][string]$Action = 'update',
+    [ValidateSet('update', 'reprocess', 'resume', 'review', 'publish', 'check')][string]$Action = 'update',
     [ValidateRange(1, 20)][int]$MaxVideos = 20,
-    [string]$Batch,
+    [string[]]$Batch,
     [switch]$SkipReview
 )
 $ErrorActionPreference = 'Stop'
@@ -18,7 +18,7 @@ try {
         if (!(Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Install $tool and add it to PATH before running this command." }
     }
     $pipelineArgs = @('-m', 'pipeline.local', $Action, '--max-videos', $MaxVideos)
-    if ($Batch) { $pipelineArgs += @('--batch', $Batch) }
+    foreach ($batchPath in $Batch) { $pipelineArgs += @('--batch', $batchPath) }
     if ($SkipReview) { $pipelineArgs += '--skip-review' }
     & $pythonExe @pipelineArgs
     if ($LASTEXITCODE -ne 0) { throw 'Update did not finish. See the message above; staged batches can be resumed.' }

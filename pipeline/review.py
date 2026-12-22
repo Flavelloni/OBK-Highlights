@@ -23,7 +23,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 24px;background:#c5
 <p>Watch each candidate and tick only the highlights you want to publish. Nothing is selected by default.
 Check the successful pot, tracking, crop and shot type. Saving returns control to your terminal;
 an update then uploads only your selected clips. You can save an empty selection to reject everything.</p>
-<main id="list"></main><div class="bar"><p id="status">Loading local clips?</p><button id="save" disabled>Save selection</button></div>
+<main id="list"></main><div class="bar"><p id="status">Loading local clips...</p><button id="save" disabled>Save selection</button></div>
 <script>
 let token, rows=[];
 function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e}
@@ -33,6 +33,7 @@ fetch('/data').then(r=>r.json()).then(data=>{
  for(const [i,row] of rows.entries()){
   const card=document.createElement('article');card.append(text('h2',row.players.map(p=>p.name).join(' vs ')));
   card.append(text('p',row.tournament+' | '+row.tags.join(', ')+' | '+row.startSeconds.toFixed(1)+'s in source'));
+  if(row.reviewWarnings?.length){const warning=text('p','Please check: '+row.reviewWarnings.join('. '));warning.style.color='#e6c68c';card.append(warning)}
   const v=document.createElement('video');v.controls=true;v.preload='none';v.playsInline=true;v.poster='/poster/'+i;v.src='/clip/'+i;
   v.addEventListener('play',()=>document.querySelectorAll('video').forEach(other=>{if(other!==v)other.pause()}));card.append(v);
   const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=row.id;

@@ -111,9 +111,9 @@ def export_clip(source, result, pot, corners, directory, identity):
     return video, poster, start, end
 
 
-def analyze_match(store, match, directory, cfg, local_source=None, local_report=None, local_corners=None):
+def analyze_match(store, match, directory, cfg, local_source=None, local_report=None, local_corners=None, for_review=False):
     from pipeline import camera, tracker
-    from pipeline.selection import automatic_highlights
+    from pipeline.selection import automatic_highlights, review_highlights
     cv2 = __import__('cv2'); cv2.setNumThreads(2)
     source = Path(local_source).resolve() if local_source else download(match, directory, cfg)
     extractor = tracker.load_extractor(ROOT / 'pipeline/vendor')
@@ -123,20 +123,25 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
     if local_report:
         report = json.loads(Path(local_report).read_text(encoding='utf-8'))
     else:
-        report = extractor.analyze(source, directory, info, extractor.Settings(sample_fps=6, analysis_width=960), corners)
+        report = extractor.analyze(source, directory, info, extractor.Settings(sample_fps=6, analysis_width=960,
+            min_clear_fraction=cfg.get('segmentationMinClearFraction', .82)), corners)
         extractor.assign_folders(report, 0)
     tracker.write_json(directory / 'shots.json', report)
+    if not report['shots']:
+        raise ValueError('No shots detected: analysis/calibration needs retry; recording will NOT be marked completed')
     settings = dict(source=source, toolsRoot=ROOT / 'pipeline/vendor', tableCorners=corners,
                     analysisWidth=960, sampleFps=30, maxClipSeconds=25)
     proposals, diagnostics = [], []
     for i, shot in enumerate(report['shots']):
         result = tracker.analyze_shot(settings, extractor, shot)
         diagnostics.append(result)
-        for pot in automatic_highlights(result, min_object_pocket_distance=cfg.get('minObjectPocketDistance', .30)): proposals.append((result, pot))
+        select = review_highlights if for_review else automatic_highlights
+        for pot in select(result, min_object_pocket_distance=cfg.get('minObjectPocketDistance', .30)): proposals.append((result, pot))
         if i % 10 == 0: print(f"{match['videoId']}: tracked {i+1}/{len(report['shots'])} shots; {len(proposals)} qualifying", flush=True)
     with gzip.open(directory / 'tracks.json.gz', 'wt', encoding='utf-8') as stream:
         json.dump(diagnostics, stream, separators=(',', ':'), allow_nan=False)
     tracker.write_json(directory / 'analysis.json', dict(version=cfg['pipelineVersion'],
+        selectionMode='review' if for_review else 'automatic',
         results=[{k:v for k,v in r.items() if k!='tracks'} for r in diagnostics]))
     # At most one highlight per shot, with a gap to avoid overlapping same-shot pots.
     chosen, times = [], []
@@ -160,10 +165,12 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
             players=players, tags=pot['tags'], duration=round(end-start, 3), startSeconds=round(start, 3),
             sourceUrl=match['sourceUrl'] + '&t=' + str(int(start)), matchUrl=match['matchUrl'],
             tournament=match['tournament'], tournamentId=match['tournamentId'], playedAt=match['playedAt'],
-            createdAt=now(), selection='automatic', pipelineVersion=cfg['pipelineVersion'],
+            createdAt=now(), selection='needs-review' if for_review else 'automatic', pipelineVersion=cfg['pipelineVersion'],
+            reviewWarnings=pot.get('reviewWarnings', []),
             objects=[vn, pn] + image_objects,
             mediaBytes=video.stat().st_size + poster.stat().st_size + sum(p.stat().st_size for p in directory.glob('player-*.jpg')),
-            evidence=dict(score=pot['score'], cueDistance=pot['cueDistance'], objectDistance=pot['objectDistance'], cutAngle=pot['cutAngle'])))
+            evidence=dict(score=pot['score'], cueDistance=pot['cueDistance'], objectDistance=pot['objectDistance'], cutAngle=pot['cutAngle'],
+                objectInitial=pot['objectInitial'], clearFraction=result['clearFraction'])))
     return rows
 
 

@@ -29,6 +29,10 @@ These instructions apply to this entire repository on every task.
   is manual/local, not a scheduled GitHub download job.
 - Keep review optional but enabled by default. Stage media locally and do not
   upload or update the processing ledger until the user publishes the batch.
+- Manual-review proposals and automatic publication must use separate gates.
+  Show uncertainty warnings to reviewers; never auto-publish review-only clips.
+- Reject corrupt startup frames when learning cloth colour. Zero detected
+  shots is an analysis failure, not proof that a match has no highlights.
 - Exclude object balls initially near any pocket, regardless of cue distance.
 - Publish only after media uploads succeed. Enforce retention by both count and
   bytes, updating the feed before removing old media. Never delete source videos

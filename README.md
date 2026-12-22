@@ -37,6 +37,14 @@ To publish automatically without review:
 .\update-highlights.ps1 -SkipReview
 ```
 
+Review mode deliberately proposes a broader set of plausible shots, including
+long object-ball pots where the cue track is incomplete. Warnings beside each
+clip explain uncertain visibility/contact/tracking. These are not verified
+highlights until you watch and approve them. `-SkipReview` instead uses the
+stricter automatic-publication rules and can return fewer or no highlights.
+You cannot use `-SkipReview` at publication time to bypass review of a batch
+that was generated in review mode.
+
 ### Login and prerequisites
 
 Python 3.11+, Node, FFmpeg and FFprobe must be on PATH. The script creates a
@@ -69,6 +77,9 @@ If you close the review tab, reopen the printed local URL or use Ctrl+C and:
 .\update-highlights.ps1 -Action publish -Batch '.work/batches/BATCH_NAME'
 ```
 
+Or use `-Action resume -Batch '.work/batches/BATCH_NAME'` to review and then
+upload in one command, matching the normal update flow.
+
 `review` saves your selection without publishing; `publish` requires that saved
 selection unless you explicitly pass `-SkipReview`. Already published batches
 are not republished. Finish/publish a pending batch before starting another.
@@ -81,11 +92,31 @@ diagnostic reports remain in the ignored batch folder. After successful upload
 you may delete that batch folder to reclaim disk space. Do not remove an
 unpublished batch if you want to keep its pending work.
 
+### Reprocess previously completed recordings
+
+Ordinary updates skip completed recordings. To explicitly rerun videos from an
+old batch with the latest detector (without deleting processing history):
+
+```powershell
+.\update-highlights.ps1 -Action reprocess -Batch '.work/batches/OLD_BATCH'
+```
+
+Pass an array to `-Batch` to combine multiple old batches. This creates a new
+review batch and does not overwrite the old local reports. The live feed and
+cloud processing history are not changed until publication. Downloads and full
+analysis run again; the new batch uses the current configuration.
+
 ## Highlight rules and storage limits
 
-The camera must remain stable; uncertain contact, tracking gaps, scratches and
-break scatters are excluded. Banks require an object-ball cushion before a pot;
+The camera must remain stable; scratches and break scatters are excluded.
+Uncertain contact/tracking is excluded from automatic publication and flagged
+for manual review instead. Banks require an object-ball cushion before a pot;
 kicks require a cue-ball cushion before object contact followed by a pot.
+
+Cloth colour is learned from multiple later frames, rejecting corrupt all-green
+startup frames. A recording with **zero detected shots is an analysis failure**,
+not a completed recording without highlights. Recordings with detected shots
+but no qualifying candidates can still legitimately complete with zero clips.
 
 **An object ball starting near any pocket is excluded**, even with a long cue
 approach or bank/kick tag. `minObjectPocketDistance: 0.30` means 30% of the

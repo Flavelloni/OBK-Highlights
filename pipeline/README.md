@@ -18,11 +18,17 @@ See the root README for commands, login and resume instructions.
 - `selection.py`: conservative contact, identity continuity and scratch gates;
   rejects object balls starting within `minObjectPocketDistance` of ANY pocket.
   Distance is straight-line proximity, in rectified table-width units, not ball
-  travel distance. Default .30. Object-only fallback candidates are excluded.
+  travel distance. Default .30. `automatic_highlights` retains strict gates;
+  `review_highlights` allows plausible object-only pots and imperfect visibility
+  with explicit warnings. Both enforce pocket proximity and break exclusions.
 - `run.py`: shared downloader, analysis, crop/export and legacy per-worker stages.
 - `local.py`: sequential local batch orchestration, disk staging and publishing.
   Local commands retry failed hosted downloads immediately. Only complete video
   IDs are skipped, including reviewed recordings with every candidate rejected.
+  `reprocess --batch OLD --batch OTHER` explicitly revisits those recordings
+  into a new batch without first deleting cloud state. `resume --batch NAME`
+  opens review and publishes afterward. Zero detected shots raises a failure;
+  detected shots with zero qualifying highlights can still complete normally.
 - `local_auth.py` / `firebase-session.cjs`: prefer Google ADC; otherwise refresh
   an existing Firebase CLI login. Tokens are piped privately to Python, never
   printed in user-facing commands, committed or written into staged batches.
@@ -37,8 +43,9 @@ See the root README for commands, login and resume instructions.
 
 `python -m pipeline.local review --batch .work/batches/NAME` saves only.
 `python -m pipeline.local publish --batch .work/batches/NAME` publishes the
-saved selection. `--skip-review` on update/publish approves all candidates but
-does not claim they were human-reviewed. Interrupted batches stay local.
+saved selection. `--skip-review` on update/reprocess uses strict automatic
+selection and does not claim human review. It cannot bypass approval for a
+batch generated in review mode. Interrupted batches stay local.
 After uploading successfully you may delete their ignored folders to save disk.
 
 Defaults live in `config.json`: three tournaments / 30 days; 20 videos per run;

@@ -22,6 +22,48 @@ def reliable_track(track, movement, pot_time):
     return displacement > .07 and np.sum(lengths) < max(.5, displacement * 2.7)
 
 
+def away_from_pockets(pot, minimum):
+    initial = pot.get('objectInitial')
+    if initial is None: return False
+    point = np.asarray(initial, float)
+    return (point.shape == (2,) and np.isfinite(point).all()
+            and -.05 <= point[0] <= 1.05 and -.05 <= point[1] <= 2.05
+            and float(np.min(np.linalg.norm(tracker.POCKETS - point, axis=1))) >= minimum)
+
+
+def review_highlights(result, max_count=5, min_object_pocket_distance=.30):
+    """Plausible candidates, NOT permission to publish without human review.
+
+    Missing cue contact or imperfect visibility is shown as a warning. Keep
+    pocket proximity, pot evidence and break/scatter exclusions mandatory.
+    """
+    if not result.get('accepted') or result.get('clearFraction', 0) < .60: return []
+    by_id = {t['id']: t for t in result.get('tracks', [])}
+    selected = []
+    for pot in result.get('pots', []):
+        if not pot.get('tags') or not away_from_pockets(pot, min_object_pocket_distance): continue
+        obj = by_id.get(pot['trackId'])
+        if obj is None or len(obj['samples']) < 8 or obj['white'] > .65: continue
+        if result['end'] - pot['time'] < .3: continue
+        warnings = []
+        if result['clearFraction'] < .88: warnings.append('Partial table visibility; check the pot and crop')
+        if not reliable_track(obj, pot['objectStart'], pot['time']):
+            warnings.append('Object tracking uncertain; verify it is the same ball throughout')
+        cue = by_id.get(pot.get('cueTrackId'))
+        if cue is None:
+            warnings.append('Cue ball not tracked reliably; confirm the shot and that there is no scratch')
+        else:
+            if cue['white'] < .78 or pot.get('contactInferred') or (pot.get('contactSeparation') or 0) > .09:
+                warnings.append('Cue-ball identity/contact uncertain; check the shot type')
+            elif not reliable_track(cue, pot['cueStart'], pot['contactTime'] + .1):
+                warnings.append('Cue tracking uncertain; check the shot type and any foul')
+            tr = tracker.Track(cue['id'], cue['samples'], np.array(cue['colour']), [cue['white']] * len(cue['samples']))
+            tracks = [tracker.Track(t['id'], t['samples'], np.array(t['colour']), [t['white']] * len(t['samples'])) for t in result['tracks']]
+            if cue['white'] >= .78 and tracker.pot_evidence(tr, result['end'], tracks): continue
+        selected.append(dict(pot, reviewWarnings=warnings))
+    return sorted(selected, key=lambda p: p['score'], reverse=True)[:max_count]
+
+
 def automatic_highlights(result, max_count=5, min_object_pocket_distance=.30):
     if not result.get('accepted') or result.get('clearFraction', 0) < .88: return []
     by_id = {t['id']: t for t in result['tracks']}
@@ -29,11 +71,7 @@ def automatic_highlights(result, max_count=5, min_object_pocket_distance=.30):
     for pot in result.get('pots', []):
         # Rectified coordinates are table-width units (table is 1 x 2).
         # Check EVERY pocket, even for bank/kick shots or long cue approaches.
-        initial = pot.get('objectInitial')
-        if initial is None: continue
-        point = np.asarray(initial, float)
-        if point.shape != (2,) or not np.isfinite(point).all(): continue
-        if np.min(np.linalg.norm(tracker.POCKETS - point, axis=1)) < min_object_pocket_distance: continue
+        if not away_from_pockets(pot, min_object_pocket_distance): continue
         if not pot['tags'] or pot.get('cueTrackId') is None or pot.get('contactInferred'): continue
         if pot.get('contactSeparation', 9) > .09: continue
         obj, cue = by_id.get(pot['trackId']), by_id.get(pot['cueTrackId'])

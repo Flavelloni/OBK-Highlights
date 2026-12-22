@@ -110,16 +110,38 @@ def resize(frame: np.ndarray, width: int) -> np.ndarray:
     return cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
 
 
+def cloth_colour(frame, mask):
+    """Dominant cloth colour, rejecting all-green decoder/startup artefacts."""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    inside = mask > 0
+    coloured = (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 55)
+    pixels = hsv[inside & coloured & (hsv[:, :, 0] >= 35) & (hsv[:, :, 0] <= 120)]
+    if len(pixels) < np.count_nonzero(inside) * .45: return None
+    histogram = np.bincount(pixels[:, 0], minlength=180)
+    peak = int(np.argmax(np.convolve(histogram, np.ones(9), mode='same')))
+    delta = np.abs(hsv[:, :, 0].astype(float) - peak)
+    matches = coloured & (np.minimum(delta, 180-delta) < 13)
+    # Corrupt startup frames tint the table AND surroundings the same green.
+    # A real table has a distinct cloth / cushion-background boundary.
+    outside = ~inside
+    if np.any(outside) and np.mean(matches[outside]) > .70: return None
+    sample = hsv[inside & matches]
+    coverage = len(sample) / max(1, np.count_nonzero(inside))
+    if coverage < .55: return None
+    return float(np.median(sample[:, 0])), float(np.median(sample[:, 2])), coverage
+
+
 def find_table(video: Path, info: dict, settings: Settings,
                polygon: list | None, output: Path) -> tuple[np.ndarray, float, float]:
     """Find the largest central cloth region across several frames, avoiding standby."""
     capture = open_video(video)
     width = settings.analysis_width
     height = round(info["height"] * width / info["width"])
-    best = None
-    # Include later frames because the first minutes can contain title graphics.
-    times = sorted({min(info["duration"] * 0.8, t)
-                    for t in (0, 30, 60, 120, 180, 240, 360, 600)})
+    candidates = []
+    # Do not learn a permanent colour from the first decodable frame. Include
+    # the whole match and require agreement between multiple distinct samples.
+    times = sorted({min(info['duration'] * .9, t) for t in (15, 30, 60, 120, 180, 240, 360, 600)}
+                   | {info['duration'] * f for f in (.15, .35, .55, .75, .85)})
     for t in times:
         capture.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         ok, frame = capture.read()
@@ -149,20 +171,25 @@ def find_table(video: Path, info: dict, settings: Settings,
             mask = np.zeros((height, width), np.uint8)
             cv2.fillPoly(mask, [table], 255)
             area = np.count_nonzero(cloth & mask)
-        if best is None or area > best[0]:
-            best = (area, table, frame, t)
+        mask = np.zeros((height, width), np.uint8)
+        cv2.fillPoly(mask, [table], 255)
+        colour = cloth_colour(frame, mask)
+        if colour is not None:
+            candidates.append((area, table, frame, t, colour))
     capture.release()
-    if best is None:
-        raise ValueError("No blue/green table found. Set TABLE_POLYGON or --table explicitly.")
-    _, table, frame, t = best
+    if len(candidates) < 2:
+        raise ValueError('No consistent blue/green cloth across multiple frames; recording needs retry or calibration')
+    clusters = [[c for c in candidates if abs(c[4][0] - anchor[4][0]) < 13] for anchor in candidates]
+    consistent = max(clusters, key=lambda group: (len(group), sum(c[4][2] for c in group)))
+    if len(consistent) < 2 or len(consistent) < len(candidates) * .6:
+        raise ValueError('Table colour changes across frames; recording needs retry or calibration')
+    _, table, frame, t, _ = max(consistent, key=lambda c: c[4][2])
     mask = np.zeros((height, width), np.uint8)
     cv2.fillPoly(mask, [table.astype(np.int32)], 255)
     # Ignore the rails but retain balls touching cushions.
     mask = cv2.erode(mask, np.ones((3, 3), np.uint8))
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    sample = hsv[(mask > 0) & (hsv[:, :, 1] > 100)]
-    hue = float(np.median(sample[:, 0]))
-    value = float(np.median(sample[:, 2]))
+    hue = float(np.median([c[4][0] for c in consistent]))
+    value = float(np.median([c[4][1] for c in consistent]))
     preview = frame.copy()
     cv2.polylines(preview, [table.astype(np.int32)], True, (0, 0, 255), 2)
     detected = observe(frame, t, mask, hue, value, settings)
