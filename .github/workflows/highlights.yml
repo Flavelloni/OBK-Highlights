@@ -38,7 +38,7 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-      - run: pip install -r pipeline/requirements.txt
+      - run: pip install -r pipeline/io-requirements.txt
       - name: Discover recent OBK recordings
         id: discover
         env:
@@ -89,6 +89,7 @@ jobs:
           path: |
             .work/${{ matrix.videoId }}/*.json
             .work/${{ matrix.videoId }}/*.csv
+            .work/${{ matrix.videoId }}/*.gz
           retention-days: 7
           if-no-files-found: ignore
   publish:
@@ -108,7 +109,7 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-      - run: pip install -r pipeline/requirements.txt
+      - run: pip install -r pipeline/io-requirements.txt
       - name: Publish feed and enforce retention
         run: python -m pipeline.run publish
       - name: Keep the public repository schedule active

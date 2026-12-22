@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -13,8 +14,7 @@ import time
 import traceback
 import urllib.request
 
-from pipeline import camera, discovery, tracker
-from pipeline.selection import automatic_highlights
+from pipeline import discovery
 from pipeline.storage import CloudStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +96,7 @@ def player_image(store, player, directory):
 
 
 def export_clip(source, result, pot, corners, directory, identity):
+    from pipeline import camera, tracker
     extractor = tracker.load_extractor(ROOT / 'pipeline/vendor')
     info = extractor.probe(source)
     start = max(0, min(result['motionStart'], pot.get('cueStart') or result['motionStart']) - 1.5)
@@ -111,6 +112,8 @@ def export_clip(source, result, pot, corners, directory, identity):
 
 
 def analyze_match(store, match, directory, cfg, local_source=None, local_report=None, local_corners=None):
+    from pipeline import camera, tracker
+    from pipeline.selection import automatic_highlights
     cv2 = __import__('cv2'); cv2.setNumThreads(2)
     source = Path(local_source).resolve() if local_source else download(match, directory, cfg)
     extractor = tracker.load_extractor(ROOT / 'pipeline/vendor')
@@ -131,7 +134,10 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
         diagnostics.append(result)
         for pot in automatic_highlights(result): proposals.append((result, pot))
         if i % 10 == 0: print(f"{match['videoId']}: tracked {i+1}/{len(report['shots'])} shots; {len(proposals)} qualifying", flush=True)
-    tracker.write_json(directory / 'analysis.json', dict(version=cfg['pipelineVersion'], results=diagnostics))
+    with gzip.open(directory / 'tracks.json.gz', 'wt', encoding='utf-8') as stream:
+        json.dump(diagnostics, stream, separators=(',', ':'), allow_nan=False)
+    tracker.write_json(directory / 'analysis.json', dict(version=cfg['pipelineVersion'],
+        results=[{k:v for k,v in r.items() if k!='tracks'} for r in diagnostics]))
     # At most one highlight per shot, with a gap to avoid overlapping same-shot pots.
     chosen, times = [], []
     for result, pot in sorted(proposals, key=lambda p: p[1]['score'], reverse=True):
