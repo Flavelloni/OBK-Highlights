@@ -1,69 +1,68 @@
 # Processing tools
 
-The public SportBlox tournament page contains structured Next.js flight data.
-`discovery.py` decodes JSON strings without evaluating website JavaScript. It
-filters completed OBK tournaments, preserves broadcast parts, names and images,
-and refuses ambiguous shared recordings without match timing information.
+Recommended entry point: `update-highlights.ps1` in the repository root.
+It runs `python -m pipeline.local update`, using a local Google login, with
+browser review enabled by default. No scheduled processing workflow is enabled.
+See the root README for commands, login and resume instructions.
 
-`run.py` implements the GitHub stages. Discovery writes a private manifest;
-workers upload clips and individual results; one publisher merges results and
-applies retention. Failed/interrupted workers remain retryable. Completed video
-IDs are kept even after clips expire, so removed clips are not downloaded again.
+## Modules
 
-`tracker.py` was adapted from `shotprediction/highlight-poc/analyze.py`.
-`vendor/extract_pool_shots.py` is the existing shot segmenter. Both are copied
-here so Actions never relies on another repository or a local filesystem path.
-`selection.py` adds conservative trajectory, cue-contact and scratch checks.
-Object-only fallback proposals from the POC are not automatically published.
-Camera calibration runs separately for every recording and rejects unstable
-views. Scores are ranking heuristics, not calibrated confidence percentages.
+- `discovery.py`: decodes public Next.js flight JSON without executing page JS.
+  Finds recent completed OBK tournaments and recordings; preserves match/player
+  names, images and completed broadcast parts. Rejects recordings shared by
+  multiple matches without unambiguous timing information.
+- `camera.py`: estimates a fixed table across many frames and rejects unstable
+  views. Cropping preserves the table and pockets rather than forcing portrait.
+- `vendor/extract_pool_shots.py`: standalone copy of the shotprediction segmenter.
+- `tracker.py`: POC trajectory tracking, cushion events and pot candidates.
+- `selection.py`: conservative contact, identity continuity and scratch gates;
+  rejects object balls starting within `minObjectPocketDistance` of ANY pocket.
+  Distance is straight-line proximity, in rectified table-width units, not ball
+  travel distance. Default .30. Object-only fallback candidates are excluded.
+- `run.py`: shared downloader, analysis, crop/export and legacy per-worker stages.
+- `local.py`: sequential local batch orchestration, disk staging and publishing.
+  Local commands retry failed hosted downloads immediately. Only complete video
+  IDs are skipped, including reviewed recordings with every candidate rejected.
+- `local_auth.py` / `firebase-session.cjs`: prefer Google ADC; otherwise refresh
+  an existing Firebase CLI login. Tokens are piped privately to Python, never
+  printed in user-facing commands, committed or written into staged batches.
+  Do not invoke the credential pipe helper directly in a terminal.
+- `review.py`: loopback-only browser review, on an ephemeral port. Video seeking
+  uses byte ranges. Review saves a token-protected approval list bound to the
+  candidate IDs; it never writes to cloud storage. No clip selected by default.
+- `storage.py`: uploads approved media, atomically updates the feed, writes
+  processing state and only then removes old/abandoned media in owned prefixes.
+  Count/byte retention is isolated from Shotprediction's resources.
+- `music.py`: original opt-in instrumental; no commercial tracks or samples.
 
-Banks require an object-ball cushion before pocketing. Kicks require a cue-ball
-cushion before object contact and then a pot. Cue-ball cushion contact afterward
-is neither evidence of a kick nor a bank. The implementation can still miss
-shots or misclassify them; automated operation does not establish accuracy.
-The pipeline does not determine the shooter, legal shot order or all foul rules.
+`python -m pipeline.local review --batch .work/batches/NAME` saves only.
+`python -m pipeline.local publish --batch .work/batches/NAME` publishes the
+saved selection. `--skip-review` on update/publish approves all candidates but
+does not claim they were human-reviewed. Interrupted batches stay local.
+After uploading successfully you may delete their ignored folders to save disk.
 
-Configuration is in `config.json`. Default: three recent completed OBK
-tournaments within 30 days, 20 new recordings per run, 720p downloads, five
-highlights per match, 200 retained highlights and 2 GiB for clips/posters/images.
-Retention prioritizes match date and source time. Age expiration is disabled
-(`maxAgeDays: 0`) but can be enabled. Initial archive examples are replaced as
-new clips fill the limits. Original recordings are temporary worker files;
-they are never uploaded. Diagnostic artifacts expire after seven days.
+Defaults live in `config.json`: three tournaments / 30 days; 20 videos per run;
+720p; five highlights per match; 200 highlights / 2 GiB retained; no age expiry.
+Full recordings are temporary and never uploaded. Diagnostics stay local.
+The source downloader can optionally use `YOUTUBE_COOKIES_FILE` if you later
+configure an authorized session; none is read from your browser automatically.
 
-Profile photos are downloaded from the publicly linked CueScore images and
-resized to 160px. Missing photos use a person icon. Participant names describe
-the match, not a guessed shooter. Filters therefore select participating matches.
+## Limits
 
-Run tests from the repository root:
+Scores are heuristic rankings, not confidence percentages. Automation can miss
+highlights or misidentify balls/pots; review is recommended. Banks need an
+object-ball cushion before potting. Kicks need a cue-ball cushion before object
+contact and then a pot; a cue-ball cushion after contact is not a kick. The
+pipeline does not establish every foul rule or identify who actually shot.
 
-```sh
-python -m pip install -r pipeline/requirements.txt
-python -m unittest discover -s pipeline/tests -v
-```
+Local staging uploads nothing until publication. Upload failures cannot advance
+the feed or processing ledger. Publishing rejected recordings still saves their
+completed status so the next run does not keep proposing them. Published media
+can briefly exceed the retained cap before cleanup, and outbound traffic is not
+limited by that cap. Avoid concurrent publishers on other computers.
 
-To run a cloud stage locally, authenticate with Google Application Default
-Credentials and set `GCP_PROJECT_ID`, `MEDIA_BUCKET`, `STATE_BUCKET`, and a unique
-`PIPELINE_RUN_ID`. Then:
-
-```sh
-python -m pipeline.run discover --max-videos 1
-python -m pipeline.run process --video-id VIDEO_ID_FROM_DISCOVERY
-python -m pipeline.run publish
-```
-
-An optional `YOUTUBE_COOKIES_FILE` supports an authorized local downloader
-session. No cookies or private credentials are included or published. Download
-failures are recorded and surfaced in Actions; they never empty the public feed.
-
-The first hosted trial hit YouTube's sign-in/bot check. The workflow supports
-an optional `YOUTUBE_COOKIES` repository secret and configurable
-`VIDEO_RUNNER_LABELS` for a self-hosted download worker. Neither authentication
-nor a different runner is assumed to be configured. See the operational status
-in the root README before enabling a full nightly batch.
-
-Music is a separate browser audio track, opt-in through the music button. The
-included original instrumental is generated by `music.py`, without third-party
-samples. To use another recording, upload authorized audio to `music/` and change
-the `musicUrl` configuration. Famous commercial recordings are not bundled.
+Tests: `python -m unittest discover -s pipeline/tests -v`.
+Tests cover event order, false identity/pot cases, near-pocket exclusions,
+camera stability, discovery, retention, staging, selective publication, resumable
+failure and review HTTP/range/security. Synthetic tests do not measure real-video
+detector accuracy.

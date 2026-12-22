@@ -27,7 +27,8 @@ suspend fun loadFeed(): Feed {
         }
         Highlight(h.id as String, video, poster, players, (h.tags as Array<String>).toList(),
             (h.duration as Number).toDouble(), safeUrl(h.sourceUrl) ?: "", safeUrl(h.matchUrl) ?: "",
-            h.tournament as String, h.playedAt as String, (h.startSeconds as Number).toDouble())
+            h.tournament as String, h.playedAt as String, (h.startSeconds as Number).toDouble(),
+            h.tournamentId as? String ?: h.tournament as String)
     }
     return Feed(highlights, data.updatedAt as? String ?: "", safeUrl(config.musicUrl) ?: safeUrl(data.musicUrl))
 }

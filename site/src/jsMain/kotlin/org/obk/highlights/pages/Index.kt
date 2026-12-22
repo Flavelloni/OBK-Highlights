@@ -27,11 +27,12 @@ fun HomePage() {
     var retry by remember { mutableStateOf(0) }
     var player by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf<String?>(null) }
+    var tournament by remember { mutableStateOf<String?>(null) }
     var filtersOpen by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf(0) }
     var musicOn by remember { mutableStateOf(false) }
     val audio = remember { (document.createElement("audio") as HTMLAudioElement).apply { loop = true; volume = 0.22; preload = "none" } }
-    val shots = remember(feed, player, category) { feed?.highlights.orEmpty().filter { h -> (player == null || h.players.any { it.id == player }) && (category == null || category in h.tags) } }
+    val shots = remember(feed, player, category, tournament) { feed?.highlights.orEmpty().filter { h -> (player == null || h.players.any { it.id == player }) && (category == null || category in h.tags) && (tournament == null || tournament == h.tournamentId) } }
     fun move(delta: Int) {
         val index = (active + delta).coerceIn(0, (shots.size - 1).coerceAtLeast(0))
         val target = document.querySelector(".highlight-reel[data-index='$index']") as? HTMLElement
@@ -78,10 +79,11 @@ fun HomePage() {
         document.addEventListener("visibilitychange", visible)
         onDispose { document.removeEventListener("visibilitychange", visible) }
     }
-    val label = feed?.players?.find { it.id == player }?.name?.substringBefore(' ') ?: "Players"
-    AppLayout(label, player != null || category != null, musicOn, { filtersOpen = true }, {
+    val label = feed?.players?.find { it.id == player }?.name?.substringBefore(' ') ?: "Filters"
+    val filterActive = player != null || category != null || tournament != null
+    AppLayout(label, filterActive, musicOn, { filtersOpen = true }, {
         if (musicOn) { audio.pause(); musicOn = false } else if (audio.src.isNotEmpty()) { audio.play().then { musicOn = true }.catch { musicOn = false; null } }
-    }, { player = null; category = null; move(-active) }) {
+    }, { player = null; category = null; tournament = null; move(-active) }) {
         Box(Modifier.attrsModifier { classes("reels-shell") }) {
             Column(Modifier.attrsModifier { classes("reels"); id("reels"); attr("tabindex", "0"); attr("aria-label", "Oslo Biljardklubb highlights") }) {
                 when {
@@ -93,9 +95,9 @@ fun HomePage() {
                         FaSpinner(Modifier.attrsModifier { classes("spin", "loading-icon") }); SpanText("Bringing the table to you.")
                     }
                     shots.isEmpty() -> Column(Modifier.attrsModifier { classes("empty-state") }) {
-                        FaFilm(); SpanText(if (player != null || category != null) "No highlights with these filters yet." else "The next great shot is on its way.", Modifier.attrsModifier { classes("empty-title") })
-                        SpanText(if (feed!!.highlights.isEmpty()) "New match highlights arrive here automatically." else "Try another player or shot type.")
-                        if (feed!!.highlights.isNotEmpty()) Button(onClick = { player = null; category = null }) { SpanText("Show everyone") }
+                        FaFilm(); SpanText(if (filterActive) "No highlights with these filters yet." else "The next great shot is on its way.", Modifier.attrsModifier { classes("empty-title") })
+                        SpanText(if (feed!!.highlights.isEmpty()) "New match highlights will appear here when published." else "Try another player, tournament or shot type.")
+                        if (feed!!.highlights.isNotEmpty()) Button(onClick = { player = null; category = null; tournament = null }) { SpanText("Clear filters") }
                     }
                     else -> shots.forEachIndexed { index, shot -> key(shot.id) { HighlightReel(shot, index, shots.size, index == active && !filtersOpen, kotlin.math.abs(index - active) <= 1) } }
                 }
@@ -107,5 +109,6 @@ fun HomePage() {
             }
         }
     }
-    if (filtersOpen) FilterPanel(feed?.players.orEmpty(), player, category, { player = it }, { category = it }, { filtersOpen = false })
+    if (filtersOpen) FilterPanel(feed?.players.orEmpty(), feed?.tournaments.orEmpty(), player, category, tournament,
+        { player = it }, { category = it }, { tournament = it }, { filtersOpen = false })
 }

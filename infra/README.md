@@ -28,7 +28,9 @@ assertion.ref == 'refs/heads/main'
 Its `google.subject` maps to `assertion.sub`; `attribute.repository` maps to
 `assertion.repository`. The service account grants `roles/iam.workloadIdentityUser`
 only to the pool's `attribute.repository/Flavelloni/OBK-Highlights` principal set.
-No service-account keys are used. A fork or pull-request branch cannot assume
+No service-account keys are used. The scheduled GitHub processing workflow has
+been removed; this identity remains available for possible future use.
+A fork or pull-request branch cannot assume
 the upload identity.
 
 Both buckets use uniform bucket-level access. Media soft-delete retention is
@@ -45,6 +47,11 @@ uploads may briefly exceed the retained-feed size before cleanup finishes.
 Cloud Storage requests and outbound traffic use the existing project's billing.
 Retention caps stored highlights, not traffic charges. The existing Firebase
 daily-challenge backend has not been redeployed or given new permissions.
+
+Manual PC updates use the owner's Google ADC or existing Firebase CLI session.
+These credentials remain local and are refreshed in memory. The local uploader
+only targets the dedicated buckets above; it does not deploy Firebase functions
+or change the existing challenge data. No permanent PC/GitHub runner is installed.
 
 If rebuilding infrastructure, create the buckets/account/provider above and set
 the repository variables. The provider resource value is:

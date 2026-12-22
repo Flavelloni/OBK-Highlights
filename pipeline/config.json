@@ -9,9 +9,10 @@
   "maxVideoSeconds": 10800,
   "maxDownloadHeight": 720,
   "maxHighlightsPerMatch": 5,
+  "minObjectPocketDistance": 0.30,
   "maxHighlights": 200,
   "maxMediaBytes": 2147483648,
   "maxAgeDays": 0,
-  "pipelineVersion": "1",
+  "pipelineVersion": "2",
   "musicUrl": "https://storage.googleapis.com/ballbuddy-97095-obk-highlights/music/table-side.m4a"
 }

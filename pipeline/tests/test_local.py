@@ -1,0 +1,158 @@
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import urllib.error
+import urllib.request
+
+from pipeline import local
+from pipeline.review import create_server
+from pipeline.selection import automatic_highlights
+
+
+class PocketGateTests(unittest.TestCase):
+    def result(self, point):
+        tracks = [dict(id=i, samples=[[0, .5, 1]], colour=[0]*13, white=w) for i, w in [(0, 1), (1, 0)]]
+        pot = dict(trackId=1, cueTrackId=0, tags=['long-pot'], contactSeparation=.02,
+            objectInitial=point, objectStart=1, cueStart=.5, contactTime=1, time=2, score=100,
+            cueDistance=1.8, objectDistance=1.5, pocket=[1, 2])
+        return dict(accepted=True, clearFraction=1, tracks=tracks, pots=[pot], end=3)
+
+    def select(self, point, tags=None, threshold=.30):
+        result = self.result(point)
+        if tags: result['pots'][0]['tags'] = tags
+        with patch('pipeline.selection.reliable_track', return_value=True), patch('pipeline.selection.tracker.pot_evidence', return_value=None):
+            return automatic_highlights(result, min_object_pocket_distance=threshold)
+
+    def test_near_any_pocket_excluded_despite_long_cue_path(self):
+        for point in [[.02,.02],[.98,.02],[.02,1],[.98,1],[.02,1.98],[.98,1.98]]:
+            with self.subTest(point=point): self.assertEqual(self.select(point), [])
+
+    def test_near_a_different_pocket_excludes_banks_and_kicks_too(self):
+        for tags in [['bank'], ['kick'], ['long-pot','bank']]: self.assertEqual(self.select([.05,1.02],tags), [])
+
+    def test_center_object_ball_allowed_and_threshold_configurable(self):
+        self.assertEqual(len(self.select([.5, .5])), 1)
+        self.assertEqual(self.select([.2, .1]), [])
+        self.assertEqual(len(self.select([.2,.1], threshold=.2)), 1)
+
+    def test_missing_or_nonfinite_initial_position_rejected(self):
+        for point in [None, [float('nan'),.5], [1,2,3]]: self.assertEqual(self.select(point), [])
+
+
+class Store:
+    def __init__(self): self.uploads=[]; self.publications=[]; self.writes=[]
+    def url(self, name): return 'https://storage.googleapis.com/test-obk-highlights/' + name
+    def read(self, *args, **kwargs): return dict(videos={'alreadydone0':{'status':'complete'}})
+    def upload(self, name, path, kind): self.uploads.append(name); return self.url(name)
+    def publish(self, rows, ledger, cfg): self.publications.append((rows,ledger)); return len(rows)
+
+
+def match(video):
+    return dict(videoId=video, tournament='Test tournament', tournamentId='123', players=[dict(id='a', name='Alice')])
+
+
+def fixture_analyze(store, match, directory, cfg):
+    (directory / 'source.mp4').write_bytes(b'disposable recording')
+    rows=[]
+    for i in range(2):
+        identity = match['videoId'] + '-' + str(i)
+        video = directory / f'{identity}.mp4'; video.write_bytes(b'0123456789')
+        poster = directory / f'{identity}.jpg'; poster.write_bytes(b'poster')
+        objects = [f'clips/{identity}.mp4', f'posters/{identity}.jpg']
+        rows.append(dict(id=identity, players=match['players'], tournament=match['tournament'], tags=['long-pot'],
+            videoUrl=store.upload(objects[0],video,'video/mp4'), posterUrl=store.upload(objects[1],poster,'image/jpeg'),
+            objects=objects, startSeconds=12.0))
+    return rows
+
+
+class LocalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.store=Store()
+        self.cfg=dict(maxVideoSeconds=10000, pipelineVersion='2', maxHighlights=200)
+        patcher=patch('pipeline.local.BATCHES',self.root/'batches'); patcher.start(); self.addCleanup(patcher.stop)
+        self.matches=[match('alreadydone0'),match('fresh000000')]
+        with patch('pipeline.local.discovery.discover',return_value=self.matches),patch('pipeline.local.analyze_match',side_effect=fixture_analyze):
+            self.directory=local.stage_batch(self.store,self.cfg,1)
+        _,self.batch=local.load_batch(self.directory)
+
+    def test_staging_is_local_and_source_removed_but_clips_preserved(self):
+        self.assertEqual(self.store.uploads,[]); self.assertEqual(self.store.publications,[])
+        self.assertEqual(len(self.batch['results']),1)
+        self.assertFalse((self.directory/'fresh000000/source.mp4').exists())
+        self.assertTrue(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
+
+    def test_publish_requires_review_and_uploads_only_approved_media(self):
+        with self.assertRaises(FileNotFoundError): local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(self.store.uploads,[])
+        local.save_review(self.directory,self.batch,['fresh000000-1'])
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(self.store.uploads,['clips/fresh000000-1.mp4','posters/fresh000000-1.jpg'])
+        rows,ledger=self.store.publications[0]
+        self.assertEqual(rows[0]['selection'],'human-reviewed')
+        self.assertEqual(ledger['videos']['fresh000000']['publishedHighlights'],1)
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(len(self.store.publications),1)
+
+    def test_reject_all_marks_recording_complete_without_uploads(self):
+        local.save_review(self.directory,self.batch,[])
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(self.store.uploads,[])
+        rows,ledger=self.store.publications[0]
+        self.assertEqual(rows,[]); self.assertEqual(ledger['videos']['fresh000000']['status'],'complete')
+
+    def test_skip_review_does_not_claim_human_review(self):
+        local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
+        self.assertTrue(all(h['selection']=='automatic' for h in self.store.publications[0][0]))
+
+    def test_changed_batch_invalidates_saved_review(self):
+        local.save_review(self.directory,self.batch,['fresh000000-0'])
+        self.batch['results']['fresh000000']['highlights'].pop()
+        with self.assertRaisesRegex(ValueError,'changed'): local.approved_rows(self.directory,self.batch)
+
+    def test_failed_upload_does_not_publish_or_mark_batch_published(self):
+        with patch.object(self.store,'upload',side_effect=OSError('offline')):
+            with self.assertRaises(OSError): local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
+        self.assertEqual(self.store.publications,[]); self.assertNotIn('publishedAt',self.batch)
+
+    def test_missing_media_validated_before_any_upload(self):
+        local.media_path(self.directory,'posters/fresh000000-1.jpg').unlink()
+        with self.assertRaisesRegex(ValueError,'Missing'): local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
+        self.assertEqual(self.store.uploads,[])
+
+    def test_staged_paths_cannot_escape_batch(self):
+        for name in ['../secret','clips/../../secret','clips/..\\secret','daily-challenge/test']:
+            with self.assertRaises(ValueError): local.media_path(self.directory,name)
+        with self.assertRaises(ValueError): local.load_batch(self.root)
+
+    def test_unknown_or_duplicate_review_ids_rejected(self):
+        for ids in [['other'],['fresh000000-0']*2]:
+            with self.assertRaises(ValueError): local.save_review(self.directory,self.batch,ids)
+
+    def test_local_review_has_range_playback_and_protected_save(self):
+        server,saved=create_server(self.directory,self.batch)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        url=f'http://127.0.0.1:{server.server_port}'
+        try:
+            with urllib.request.urlopen(url+'/data') as response: data=json.load(response)
+            self.assertEqual(data['approved'],[])
+            request=urllib.request.Request(url+'/clip/0',headers={'Range':'bytes=2-5'})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.status,206); self.assertEqual(response.read(),b'2345')
+            for token,origin in [('wrong',url),(data['token'],'http://evil.invalid')]:
+                request=urllib.request.Request(url+'/save',data=json.dumps(dict(token=token,approved=[])).encode(),headers={'Content-Type':'application/json','Origin':origin})
+                with self.assertRaises(urllib.error.HTTPError) as error: urllib.request.urlopen(request)
+                self.assertEqual(error.exception.code,403)
+            self.assertFalse(saved.is_set())
+            request=urllib.request.Request(url+'/save',data=json.dumps(dict(token=data['token'],approved=['fresh000000-0'])).encode(),headers={'Content-Type':'application/json','Origin':url})
+            with urllib.request.urlopen(request) as response: self.assertTrue(json.load(response)['saved'])
+            self.assertTrue(saved.wait(1)); self.assertEqual(len(local.approved_rows(self.directory,self.batch)),1)
+            self.assertEqual(self.store.uploads,[])
+        finally: server.shutdown();server.server_close();thread.join()
+
+
+if __name__=='__main__': unittest.main()

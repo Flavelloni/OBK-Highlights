@@ -27,9 +27,9 @@ def retain(highlights, max_count, max_bytes, max_age_days=60, now=None):
 
 
 class CloudStore:
-    def __init__(self):
+    def __init__(self, credentials=None):
         from google.cloud import storage
-        self.client = storage.Client(project=os.environ['GCP_PROJECT_ID'])
+        self.client = storage.Client(project=os.environ['GCP_PROJECT_ID'], credentials=credentials)
         self.media = self.client.bucket(os.environ['MEDIA_BUCKET'])
         self.state = self.client.bucket(os.environ['STATE_BUCKET'])
         if not self.media.name.endswith('-obk-highlights') or not self.state.name.endswith('-obk-highlight-state'):

@@ -24,7 +24,12 @@ These instructions apply to this entire repository on every task.
 - Backend project: ballbuddy-97095. Only manage dedicated obk-highlights buckets
   and identities. Do not deploy or modify the existing daily-challenge backend.
 - Do not put raw recordings, generated clips, credentials or service-account
-  keys in Git. Use short-lived GitHub OIDC credentials for cloud writes.
+  keys in Git. Local updates use the owner's Google login (ADC or existing
+  Firebase CLI session); never copy credentials into the repository. Processing
+  is manual/local, not a scheduled GitHub download job.
+- Keep review optional but enabled by default. Stage media locally and do not
+  upload or update the processing ledger until the user publishes the batch.
+- Exclude object balls initially near any pocket, regardless of cue distance.
 - Publish only after media uploads succeed. Enforce retention by both count and
   bytes, updating the feed before removing old media. Never delete source videos
   or objects outside this application's buckets and prefixes.

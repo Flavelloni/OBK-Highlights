@@ -22,11 +22,18 @@ def reliable_track(track, movement, pot_time):
     return displacement > .07 and np.sum(lengths) < max(.5, displacement * 2.7)
 
 
-def automatic_highlights(result, max_count=5):
+def automatic_highlights(result, max_count=5, min_object_pocket_distance=.30):
     if not result.get('accepted') or result.get('clearFraction', 0) < .88: return []
     by_id = {t['id']: t for t in result['tracks']}
     selected = []
     for pot in result.get('pots', []):
+        # Rectified coordinates are table-width units (table is 1 x 2).
+        # Check EVERY pocket, even for bank/kick shots or long cue approaches.
+        initial = pot.get('objectInitial')
+        if initial is None: continue
+        point = np.asarray(initial, float)
+        if point.shape != (2,) or not np.isfinite(point).all(): continue
+        if np.min(np.linalg.norm(tracker.POCKETS - point, axis=1)) < min_object_pocket_distance: continue
         if not pot['tags'] or pot.get('cueTrackId') is None or pot.get('contactInferred'): continue
         if pot.get('contactSeparation', 9) > .09: continue
         obj, cue = by_id.get(pot['trackId']), by_id.get(pot['cueTrackId'])

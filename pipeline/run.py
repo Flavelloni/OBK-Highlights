@@ -132,7 +132,7 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
     for i, shot in enumerate(report['shots']):
         result = tracker.analyze_shot(settings, extractor, shot)
         diagnostics.append(result)
-        for pot in automatic_highlights(result): proposals.append((result, pot))
+        for pot in automatic_highlights(result, min_object_pocket_distance=cfg.get('minObjectPocketDistance', .30)): proposals.append((result, pot))
         if i % 10 == 0: print(f"{match['videoId']}: tracked {i+1}/{len(report['shots'])} shots; {len(proposals)} qualifying", flush=True)
     with gzip.open(directory / 'tracks.json.gz', 'wt', encoding='utf-8') as stream:
         json.dump(diagnostics, stream, separators=(',', ':'), allow_nan=False)

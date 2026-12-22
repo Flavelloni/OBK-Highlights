@@ -25,7 +25,7 @@ fun AppLayout(playerLabel: String, filterActive: Boolean, musicOn: Boolean, onFi
                 }) { if (musicOn) FaVolumeHigh() else FaVolumeXmark() }
                 Button(onClick = { onFilter() }, modifier = Modifier.attrsModifier {
                     classes("filter-button"); if (filterActive) classes("selected")
-                    attr("aria-label", "Filter highlights by player and shot type")
+                    attr("aria-label", "Filter highlights by player, tournament and shot type")
                 }) { FaSliders(); SpanText(playerLabel) }
             }
         }
