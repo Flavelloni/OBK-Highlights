@@ -52,11 +52,13 @@ after tapping the music control, as required by browser autoplay policies.
 ## Fully scheduled update
 
 **Current operational status:** the site and shared storage are deployed.
-Tournament discovery and publication ran successfully in GitHub Actions, but
+Tournament discovery and storage access were verified in GitHub Actions, but
 YouTube rejected the first GitHub-hosted downloader with **"Sign in to confirm
 you're not a bot."** Fresh-video processing therefore needs an authorized
 download connection before this can be called a working unattended service.
 The existing archive feed remains available when a worker fails.
+The trial saved its failure/retry record and republished the five retained
+archive clips; the workflow correctly reported a failed video worker.
 
 Two supported configurations are ready:
 
