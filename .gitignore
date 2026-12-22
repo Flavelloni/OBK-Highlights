@@ -16,4 +16,3 @@ site/.kobweb/.server/
 !*.example
 application_default_credentials.json
 gha-creds-*.json
-

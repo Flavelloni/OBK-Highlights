@@ -3,6 +3,7 @@ package org.obk.highlights.components.layouts
 import androidx.compose.runtime.Composable
 import com.varabyte.kobweb.compose.foundation.layout.*
 import com.varabyte.kobweb.compose.ui.Modifier
+import com.varabyte.kobweb.compose.ui.Alignment
 import com.varabyte.kobweb.compose.ui.attrsModifier
 import com.varabyte.kobweb.silk.components.forms.Button
 import com.varabyte.kobweb.silk.components.icons.fa.*
@@ -14,7 +15,7 @@ fun AppLayout(playerLabel: String, filterActive: Boolean, musicOn: Boolean, onFi
     Column(Modifier.attrsModifier { classes("app") }) {
         Row(Modifier.attrsModifier { classes("app-header") }) {
             Button(onClick = { onHome() }, modifier = Modifier.attrsModifier { classes("brand"); attr("aria-label", "OBK Highlights home") }) {
-                Box(Modifier.attrsModifier { classes("brand-mark") }) { SpanText("8") }
+                Box(Modifier.attrsModifier { classes("brand-mark") }, contentAlignment = Alignment.Center) { SpanText("8") }
                 Column { SpanText("OBK", Modifier.attrsModifier { classes("brand-club") }); SpanText("HIGHLIGHTS", Modifier.attrsModifier { classes("brand-title") }) }
             }
             Row(Modifier.attrsModifier { classes("header-controls") }) {

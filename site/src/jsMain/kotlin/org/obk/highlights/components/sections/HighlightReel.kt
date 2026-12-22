@@ -37,7 +37,7 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
         Box(Modifier.attrsModifier { classes("video-stage") }) {
             // Native Video is needed for browser playback; Compose wrappers own the layout and controls.
             Video(attrs = {
-                classes("highlight-video"); attr("poster", shot.posterUrl)
+                classes("highlight-video"); if (nearby || active) attr("poster", shot.posterUrl)
                 if (nearby || active) attr("src", shot.videoUrl)
                 attr("preload", if (active) "auto" else if (nearby) "metadata" else "none")
                 attr("muted", ""); attr("playsinline", ""); attr("loop", "")

@@ -51,7 +51,7 @@ after tapping the music control, as required by browser autoplay policies.
 
 ## Fully scheduled update
 
-[Update highlights](../../actions/workflows/highlights.yml) runs every day at
+[Update highlights](https://github.com/Flavelloni/OBK-Highlights/actions/workflows/highlights.yml) runs every day at
 **00:00 Europe/Oslo**, including daylight saving changes. GitHub may delay the
 start when runners are busy. The same workflow can be run manually with a
 limit of 1-20 new recordings.
