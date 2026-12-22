@@ -49,7 +49,10 @@ jobs:
   analyze:
     needs: discover
     if: needs.discover.outputs.has_work == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.VIDEO_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -73,10 +76,29 @@ jobs:
         timeout-minutes: 10
         run: |
           if ! command -v ffmpeg >/dev/null; then
+            if [ "$RUNNER_OS" != 'Linux' ]; then
+              echo 'Install FFmpeg on this self-hosted runner and add it to PATH.'
+              exit 1
+            fi
             sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
             sudo apt-get install -y ffmpeg
           fi
           pip install -r pipeline/requirements.txt
+      - name: Prepare optional authenticated YouTube session
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          cookies = os.environ.get('YOUTUBE_COOKIES', '')
+          if cookies:
+              path = Path(os.environ['RUNNER_TEMP']) / 'obk-youtube-cookies.txt'
+              path.write_text(cookies, encoding='utf-8')
+              path.chmod(0o600)
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+                  env.write('YOUTUBE_COOKIES_FILE=' + str(path) + '\n')
+          PY
       - name: Download and analyze recording
         env:
           VIDEO_ID: ${{ matrix.videoId }}
@@ -92,6 +114,9 @@ jobs:
             .work/${{ matrix.videoId }}/*.gz
           retention-days: 7
           if-no-files-found: ignore
+      - name: Remove temporary YouTube session
+        if: always()
+        run: python -c "import os; from pathlib import Path; p=os.environ.get('YOUTUBE_COOKIES_FILE'); p and Path(p).unlink(missing_ok=True)"
   publish:
     needs: [discover, analyze]
     if: always() && needs.discover.result == 'success'

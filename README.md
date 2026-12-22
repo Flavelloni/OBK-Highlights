@@ -51,6 +51,27 @@ after tapping the music control, as required by browser autoplay policies.
 
 ## Fully scheduled update
 
+**Current operational status:** the site and shared storage are deployed.
+Tournament discovery and publication ran successfully in GitHub Actions, but
+YouTube rejected the first GitHub-hosted downloader with **"Sign in to confirm
+you're not a bot."** Fresh-video processing therefore needs an authorized
+download connection before this can be called a working unattended service.
+The existing archive feed remains available when a worker fails.
+
+Two supported configurations are ready:
+
+- Add a repository Actions secret `YOUTUBE_COOKIES` containing an authorized
+  Netscape-format YouTube session. It is written only to a temporary file and
+  removed after the worker. Sessions can expire, and authentication does not
+  guarantee that YouTube will accept a data-center runner.
+- Set repository variable `VIDEO_RUNNER_LABELS` to a JSON label array for your
+  self-hosted runner, e.g. `["self-hosted","Linux","obk-highlights"]`. Downloads
+  then use that machine/network; discovery, publication and scheduling still
+  run through GitHub. Windows is supported when Git Bash and FFmpeg are on PATH.
+  The machine must be running when scheduled jobs execute. This option avoids
+  depending on GitHub's data-center IP addresses. No runner was installed on
+  your computer as part of setup.
+
 [Update highlights](https://github.com/Flavelloni/OBK-Highlights/actions/workflows/highlights.yml) runs every day at
 **00:00 Europe/Oslo**, including daylight saving changes. GitHub may delay the
 start when runners are busy. The same workflow can be run manually with a
