@@ -1,0 +1,55 @@
+name: Deploy website
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['pipeline/**', 'infra/**', '**.md', '.github/pipeline-heartbeat.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Export Kobweb
+        env:
+          KOBWEB_EXPORT_NUM_THREADS: '1'
+        run: |
+          export KOBWEB_EXPORT_BROWSER_PATH="$(command -v google-chrome)"
+          chmod +x gradlew
+          ./gradlew :site:kobwebExport --no-daemon --stacktrace \
+            -PkobwebReuseServer=false -PkobwebEnv=DEV -PkobwebRunLayout=FULLSTACK \
+            -PkobwebBuildTarget=RELEASE -PkobwebExportLayout=STATIC
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/.kobweb/site
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          timeout: 600000

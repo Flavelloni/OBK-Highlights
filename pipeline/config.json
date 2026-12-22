@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "clubSlug": "oslobiljardklubb",
+  "clubName": "Oslo Biljardklubb",
+  "tournamentUrl": "https://stream.sportblox.net/turneringer?visning=liste",
+  "recentTournaments": 3,
+  "lookbackDays": 30,
+  "maxVideosPerRun": 20,
+  "maxVideoSeconds": 10800,
+  "maxDownloadHeight": 720,
+  "maxHighlightsPerMatch": 5,
+  "maxHighlights": 200,
+  "maxMediaBytes": 2147483648,
+  "maxAgeDays": 0,
+  "pipelineVersion": "1",
+  "musicUrl": "https://storage.googleapis.com/ballbuddy-97095-obk-highlights/music/table-side.m4a"
+}
