@@ -114,6 +114,7 @@ jobs:
             .work/${{ matrix.videoId }}/*.gz
           retention-days: 7
           if-no-files-found: ignore
+          include-hidden-files: true
       - name: Remove temporary YouTube session
         if: always()
         run: python -c "import os; from pathlib import Path; p=os.environ.get('YOUTUBE_COOKIES_FILE'); p and Path(p).unlink(missing_ok=True)"

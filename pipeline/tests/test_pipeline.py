@@ -2,9 +2,11 @@ import json
 from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
+from pathlib import Path
+import tempfile
 from pipeline.discovery import flight_objects, parse_tournaments, parse_matches
 from pipeline.storage import retain, CloudStore
-from pipeline.run import discover_stage, publish_stage
+from pipeline.run import discover_stage, publish_stage, process_stage
 from pipeline.selection import reliable_track
 
 
@@ -74,6 +76,18 @@ class RetentionTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_cloud_report_failure_still_removes_temporary_recording(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)/'.work'/'KTM_VFqcCT8';directory.mkdir(parents=True)
+            (directory/'source.mp4').write_bytes(b'temporary recording')
+            class Store:
+                def read(self,*a,**k):return {'matches':[{'videoId':'KTM_VFqcCT8'}]}
+                def write(self,*a,**k):raise OSError('Cloud storage unavailable')
+            with patch('pipeline.run.ROOT',Path(root)),patch('pipeline.run.analyze_match',return_value=[]):
+                with self.assertRaises(OSError):process_stage(Store(),{'pipelineVersion':'1'},'KTM_VFqcCT8')
+            self.assertFalse((directory/'source.mp4').exists())
+            self.assertTrue((directory/'status.json').exists())
+
     @patch('pipeline.run.discovery.discover')
     def test_completed_video_not_requeued_and_failure_waits_for_retry(self,discover):
         discover.return_value=[{'videoId':'complete000'},{'videoId':'wait0000000'},{'videoId':'new00000000'}]

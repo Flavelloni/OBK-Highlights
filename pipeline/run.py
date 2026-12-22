@@ -182,11 +182,14 @@ def process_stage(store, cfg, video_id):
         result.update(error=str(error)[:1500], retryAfter=(datetime.now(timezone.utc) + timedelta(hours=20)).isoformat())
     finally:
         result['elapsedSeconds'] = round(time.monotonic() - began, 1)
-        store.write(f'processing/runs/{run_id()}/{video_id}.json', result, private=True)
+        (directory / 'status.json').write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf-8')
         # Keep metadata for the workflow artifact, remove only this worker's raw
         # download and generated local clips after cloud upload/report persistence.
-        for path in directory.iterdir():
-            if path.is_file() and path.suffix in ('.mp4', '.webm', '.mkv', '.part', '.ytdl'): path.unlink()
+        try:
+            store.write(f'processing/runs/{run_id()}/{video_id}.json', result, private=True)
+        finally:
+            for path in directory.iterdir():
+                if path.is_file() and path.suffix in ('.mp4', '.webm', '.mkv', '.part', '.ytdl'): path.unlink()
     print(json.dumps({k: v for k, v in result.items() if k != 'highlights'}), flush=True)
     if result['status'] != 'complete': raise RuntimeError('Video processing failed; a retry is recorded')
 

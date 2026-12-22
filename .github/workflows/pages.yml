@@ -2,7 +2,14 @@ name: Deploy website
 on:
   push:
     branches: [main]
-    paths-ignore: ['pipeline/**', 'infra/**', '**.md', '.github/pipeline-heartbeat.txt']
+    paths:
+      - 'site/**'
+      - 'gradle/**'
+      - 'gradlew*'
+      - 'gradle.properties'
+      - 'settings.gradle.kts'
+      - 'kotlin-js-store/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 permissions:
   contents: read
