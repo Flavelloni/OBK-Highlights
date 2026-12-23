@@ -6,7 +6,7 @@ import secrets
 import threading
 import webbrowser
 
-from pipeline.local import candidate_rows, media_path, save_review
+from pipeline.local import batch_progress, candidate_rows, media_path, save_review
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Review OBK highlights</title>
@@ -23,13 +23,17 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 24px;background:#c5
 <p>Watch each candidate and tick only the highlights you want to publish. Nothing is selected by default.
 Check the successful pot, tracking, crop and shot type. Saving returns control to your terminal;
 an update then uploads only your selected clips. You can save an empty selection to reject everything.</p>
-<main id="list"></main><div class="bar"><p id="status">Loading local clips...</p><button id="save" disabled>Save selection</button></div>
+<p id="batch-status"></p><main id="list"></main><div class="bar"><p id="status">Loading local clips...</p><button id="save" disabled>Save selection</button></div>
 <script>
 let token, rows=[];
 function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e}
 function count(){document.querySelector('#status').textContent=document.querySelectorAll('input:checked').length+' / '+rows.length+' selected'}
 fetch('/data').then(r=>r.json()).then(data=>{
  token=data.token;rows=data.rows;
+ const p=data.progress;
+ const summary=document.querySelector('#batch-status');
+ summary.textContent=p.completed+' / '+p.total+' recordings completed; '+p.failed+' failed; '+p.notAttempted+' not attempted.';
+ if(p.completed!==p.total){summary.style.color='#e6c68c';summary.textContent+=' Incomplete batch: you can save this review, but must resume processing before publication.'}
  for(const [i,row] of rows.entries()){
   const card=document.createElement('article');card.append(text('h2',row.players.map(p=>p.name).join(' vs ')));
   card.append(text('p',row.tournament+' | '+row.tags.join(', ')+' | '+row.startSeconds.toFixed(1)+'s in source'));
@@ -76,7 +80,7 @@ def create_server(directory, batch):
         def do_GET(self):
             if not self.allowed(): self.send_error(403); return
             if self.path == '/': self.reply(PAGE.encode(), 'text/html; charset=utf-8'); return
-            if self.path == '/data': self.reply(json.dumps(dict(rows=rows, token=token, approved=approved)).encode()); return
+            if self.path == '/data': self.reply(json.dumps(dict(rows=rows, token=token, approved=approved, progress=batch_progress(batch))).encode()); return
             match = re.fullmatch(r'/(clip|poster)/(\d+)', self.path)
             if not match or int(match[2]) >= len(rows): self.send_error(404); return
             prefix = 'clips/' if match[1] == 'clip' else 'posters/'

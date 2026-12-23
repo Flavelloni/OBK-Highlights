@@ -29,6 +29,10 @@ See the root README for commands, login and resume instructions.
   into a new batch without first deleting cloud state. `resume --batch NAME`
   opens review and publishes afterward. Zero detected shots raises a failure;
   detected shots with zero qualifying highlights can still complete normally.
+  Every processing exception stops the batch immediately with a nonzero exit.
+  Counts distinguish complete, failed and never-attempted videos. `resume`
+  retries only incomplete entries, preserving successful analysis and media.
+  Publication rejects incomplete batches before any upload or cloud state write.
 - `local_auth.py` / `firebase-session.cjs`: prefer Google ADC; otherwise refresh
   an existing Firebase CLI login. Tokens are piped privately to Python, never
   printed in user-facing commands, committed or written into staged batches.
@@ -46,13 +50,22 @@ See the root README for commands, login and resume instructions.
 saved selection. `--skip-review` on update/reprocess uses strict automatic
 selection and does not claim human review. It cannot bypass approval for a
 batch generated in review mode. Interrupted batches stay local.
-After uploading successfully you may delete their ignored folders to save disk.
+After publication, bulk local media, CSV and compressed trajectories are
+automatically deleted from fully successful batches. JSON receipts/reports are
+kept. Pending/failed batches are never cleaned. `python -m pipeline.local cleanup`
+also cleans older finished batches, with no cloud access; updates do this too.
 
 Defaults live in `config.json`: three tournaments / 30 days; 20 videos per run;
 720p; five highlights per match; 200 highlights / 2 GiB retained; no age expiry.
 Full recordings are temporary and never uploaded. Diagnostics stay local.
 The source downloader can optionally use `YOUTUBE_COOKIES_FILE` if you later
 configure an authorized session; none is read from your browser automatically.
+PowerShell also accepts `-CookiesFile PATH`; Python accepts `--cookies-file PATH`.
+Exports must be Netscape format, outside this repository, contain YouTube
+cookies and not be wholly expired. `check-cookies` validates locally without
+network/cloud access and does not display cookie values. It cannot verify that
+YouTube accepts a session. Neither the path nor cookie contents are stored in
+batch metadata. See the root README for browser-side steps and resume commands.
 
 ## Limits
 

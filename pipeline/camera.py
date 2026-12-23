@@ -13,6 +13,31 @@ def order_corners(points):
     return np.array([top[0], top[1], bottom[1], bottom[0]], np.float32)
 
 
+def shallow_corner_seed(hull):
+    """Remove only small, almost-straight bumps; never invent a bounding box.
+
+    RDP can jump directly from five vertices to three on a trapezoid with a
+    shallow bump on its short rail. Four fitted cushion lines still need to pass
+    the independent, multi-frame boundary checks in stable_table().
+    """
+    points = cv2.approxPolyDP(hull, cv2.arcLength(hull, True) * .025, True).reshape(-1, 2).astype(np.float32)
+    limit = max(3., np.sqrt(abs(cv2.contourArea(hull))) * .06)
+    while len(points) > 4:
+        previous, following = np.roll(points, 1, axis=0), np.roll(points, -1, axis=0)
+        chord = following - previous
+        relative = points - previous
+        lengths = np.linalg.norm(chord, axis=1)
+        distance = np.abs(chord[:, 0]*relative[:, 1] - chord[:, 1]*relative[:, 0]) / np.maximum(lengths, 1e-6)
+        before, after = points - previous, following - points
+        cosine = np.sum(before*after, axis=1) / np.maximum(np.linalg.norm(before, axis=1)*np.linalg.norm(after, axis=1), 1e-6)
+        allowed = (distance <= limit) & (cosine > np.cos(np.deg2rad(25)))
+        if not np.any(allowed): raise ValueError('Cloth boundary is not a quadrilateral')
+        index = int(np.argmin(np.where(allowed, distance, np.inf)))
+        points = np.delete(points, index, axis=0)
+    if len(points) != 4: raise ValueError('Cloth boundary is not a quadrilateral')
+    return order_corners(points)
+
+
 def quadrilateral(mask):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours: raise ValueError('No table cloth found')
@@ -21,7 +46,7 @@ def quadrilateral(mask):
     for epsilon in [.012, .018, .025, .035, .045]:
         polygon = cv2.approxPolyDP(hull, cv2.arcLength(hull, True) * epsilon, True)
         if len(polygon) == 4: quad = order_corners(polygon.reshape(4, 2)); break
-    if quad is None: raise ValueError('Cloth boundary is not a quadrilateral')
+    if quad is None: quad = shallow_corner_seed(hull)
     # Fit the middle of each rail rather than using pocket-jaw vertices as corners.
     points = contour.reshape(-1, 2).astype(np.float64); lines = []
     for a, b in zip(quad, np.roll(quad, -1, axis=0)):
@@ -71,8 +96,11 @@ def stable_table(masks):
 
 
 def calibrate(video, duration, output):
+    output = Path(output); output.mkdir(parents=True, exist_ok=True)
+    diagnostic = output / 'calibration-debug'; diagnostic.mkdir(exist_ok=True)
+    samples = []
     cap = cv2.VideoCapture(str(video)); masks = []
-    for t in np.linspace(min(20, duration * .1), max(1, duration - 10), 14):
+    for index, t in enumerate(np.linspace(min(20, duration * .1), max(1, duration - 10), 14)):
         cap.set(cv2.CAP_PROP_POS_MSEC, float(t) * 1000)
         ok, frame = cap.read()
         if not ok: continue
@@ -82,19 +110,35 @@ def calibrate(video, duration, output):
         cloth[:round(h * .07)] = 0; cloth[round(h * .96):] = 0
         cloth[:, :round(w * .06)] = 0; cloth[:, round(w * .94):] = 0
         cloth = cv2.morphologyEx(cloth, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        cv2.imwrite(str(diagnostic / f'frame-{index:02}.jpg'), frame)
+        cv2.imwrite(str(diagnostic / f'mask-{index:02}.png'), cloth)
+        samples.append(dict(index=index, seconds=float(t)))
         contours, _ = cv2.findContours(cloth, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours: continue
         contour = max(contours, key=cv2.contourArea)
         if not .055 < cv2.contourArea(contour) / (w * h) < .85: continue
         masks.append(cloth)
     cap.release()
-    corners,agreement = stable_table(masks)
-    # This pipeline expects the long table axis roughly vertical. Horizontal views
-    # require separate calibration rather than silently swapping table dimensions.
-    width = (np.linalg.norm(corners[1] - corners[0]) + np.linalg.norm(corners[2] - corners[3])) / 2
-    height = (np.linalg.norm(corners[3] - corners[0]) + np.linalg.norm(corners[2] - corners[1])) / 2
-    if height < width * .65: raise ValueError('Horizontal table camera is not calibrated by this version')
-    output=Path(output);output.mkdir(parents=True,exist_ok=True)
+    if masks:
+        majority = (np.mean(np.asarray(masks)>0,axis=0) > .55).astype(np.uint8)*255
+        cv2.imwrite(str(diagnostic / 'consensus.png'), majority)
+    try:
+        corners,agreement = stable_table(masks)
+        # Horizontal views require separate calibration rather than silently
+        # swapping the dimensions used for shot-distance and cushion analysis.
+        width = (np.linalg.norm(corners[1] - corners[0]) + np.linalg.norm(corners[2] - corners[3])) / 2
+        height = (np.linalg.norm(corners[3] - corners[0]) + np.linalg.norm(corners[2] - corners[1])) / 2
+        if height < width * .65: raise ValueError('Horizontal table camera is not calibrated by this version')
+    except ValueError as error:
+        (diagnostic/'failure.json').write_text(json.dumps(dict(error=str(error), samples=samples), indent=2), encoding='utf-8')
+        raise ValueError(f'{error}. Calibration diagnostics: {diagnostic}') from None
+    (diagnostic/'failure.json').unlink(missing_ok=True)
+    (diagnostic/'samples.json').write_text(json.dumps(samples, indent=2), encoding='utf-8')
+    preview = cv2.imread(str(diagnostic / f"frame-{samples[0]['index']:02}.jpg")) if samples else None
+    if preview is not None:
+        pixels = np.rint(corners * [preview.shape[1], preview.shape[0]]).astype(np.int32)
+        cv2.polylines(preview, [pixels], True, (0, 0, 255), 2)
+        cv2.imwrite(str(diagnostic/'fitted.jpg'), preview)
     (output/'calibration.json').write_text(json.dumps(dict(corners=corners.tolist(),edgeAgreement=agreement),indent=2),encoding='utf-8')
     return corners.tolist()
 

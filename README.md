@@ -67,6 +67,56 @@ If Google login expires, use `gcloud auth application-default login`, or install
 `firebase-tools` and run `firebase login --reauth`. The account needs storage
 access to this application's two buckets. Do not create a service-account key.
 
+### YouTube sign-in checks
+
+If YouTube asks the downloader to sign in, you can supply your own authorized
+cookie export. This is optional; anonymous downloads still work when YouTube
+allows them. A cookie file is a session credential, not a guarantee of access.
+The pipeline never reads or decrypts Chrome/Edge browser cookie stores.
+
+What you do in your browser:
+
+1. Open YouTube in Edge and confirm that the recording plays with your account.
+2. Export **YouTube cookies only** in Netscape `cookies.txt` format using a
+   cookie-export extension you trust and explicitly authorize. The
+   [official yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
+   links an exporter called **Get cookies.txt LOCALLY**. Review its permissions;
+   do not install similarly named extensions without checking the publisher.
+   No disabled browser security, cookie-store decryption or administrator access
+   is needed or supported by this project.
+3. Save it outside every repository, for example
+   `C:\Users\H301022\youtube-cookies.txt`. Treat it like a password: do not
+   share, commit, upload to cloud storage, paste into chat, or include in logs.
+
+From the OBK-Highlights folder, validate the supplied file locally:
+
+```powershell
+.\update-highlights.ps1 -Action check-cookies -CookiesFile 'C:\Users\H301022\youtube-cookies.txt'
+```
+
+This checks format, YouTube cookie domains and whether all cookies are expired.
+It does not contact YouTube or prove that the exported session is logged in or
+will be accepted. Next resume the existing interrupted batch (use the folder
+printed by the failed command, not a new batch):
+
+```powershell
+.\update-highlights.ps1 -Action resume -Batch '.work/batches/BATCH_NAME' -CookiesFile 'C:\Users\H301022\youtube-cookies.txt'
+```
+
+For future updates, pass the same `-CookiesFile` parameter. Alternatively set
+`$env:YOUTUBE_COOKIES_FILE = 'C:\Users\H301022\youtube-cookies.txt'` in your
+PowerShell session; an explicit parameter overrides it for that invocation.
+Neither the path nor cookie contents are saved in batch manifests. yt-dlp may
+update the cookie file, so it needs to remain writable. Common cookie-export
+filenames are ignored by Git as a second safeguard, not permission to store
+credentials in the repository.
+
+If YouTube rejects the export, processing stops at that first recording without
+publishing. Cookies expire or rotate; check browser access and replace the
+export if necessary. Do not repeatedly retry a blocked batch or disable browser
+protections. Remove the export when no longer needed; revoke that session in
+your account if you suspect the file was exposed.
+
 ### Stop and resume
 
 Ctrl+C stops the command and keeps staged results under `.work/batches/`.
@@ -80,6 +130,12 @@ If you close the review tab, reopen the printed local URL or use Ctrl+C and:
 Or use `-Action resume -Batch '.work/batches/BATCH_NAME'` to review and then
 upload in one command, matching the normal update flow.
 
+Processing now stops on the **first failed recording**, returning an error exit
+code and reporting completed, failed and not-attempted counts. It does not
+continue through the rest of a blocked batch, upload clips or report success.
+Resolve the reported issue, then use `-Action resume -Batch ...`: it retries
+only failed/unprocessed recordings and keeps previously completed local work.
+
 `review` saves your selection without publishing; `publish` requires that saved
 selection unless you explicitly pass `-SkipReview`. Already published batches
 are not republished. Finish/publish a pending batch before starting another.
@@ -87,10 +143,25 @@ Interrupted/unprocessed recordings remain eligible on a subsequent update.
 Failed uploads leave the batch intact for retry. Completed recordings stay
 completed after retention removes their clips, preventing repeat downloads.
 
-Full source recordings are deleted after each analysis; staged clips and small
-diagnostic reports remain in the ignored batch folder. After successful upload
-you may delete that batch folder to reclaim disk space. Do not remove an
-unpublished batch if you want to keep its pending work.
+If camera calibration fails, inspect that recording's `calibration-debug/`
+folder: sampled frames, cloth masks, a consensus mask when available, and
+`failure.json` preserve the reason even after the temporary recording is
+removed. A shallow extra cloth-outline vertex can be simplified, but every
+accepted calibration still needs consistent cushion boundaries across frames.
+
+Full source recordings are deleted after each analysis. After successful
+publication (including rejection of every candidate), the command automatically
+removes the finished batch's local clips, photos, previews, motion CSV and full
+compressed tracks. Small JSON receipts/reports remain so history, diagnostics
+and explicit reprocessing still work. Pending reviews, failed uploads and
+batches containing failed/unprocessed recordings are left untouched.
+
+The next update also cleans older finished batches. To run cleanup alone,
+without downloading, uploading or Google login:
+
+```powershell
+.\update-highlights.ps1 -Action cleanup
+```
 
 ### Reprocess previously completed recordings
 
@@ -105,6 +176,10 @@ Pass an array to `-Batch` to combine multiple old batches. This creates a new
 review batch and does not overwrite the old local reports. The live feed and
 cloud processing history are not changed until publication. Downloads and full
 analysis run again; the new batch uses the current configuration.
+
+Incomplete batches cannot be published. If you manually open review before
+processing is finished, the review page shows the failed/unprocessed counts;
+saving that review does not mark those recordings completed.
 
 ## Highlight rules and storage limits
 

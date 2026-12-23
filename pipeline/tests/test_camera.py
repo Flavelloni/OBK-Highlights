@@ -3,8 +3,9 @@ import cv2
 import numpy as np
 import tempfile
 from pathlib import Path
+import json
 from unittest.mock import patch, MagicMock
-from pipeline.camera import stable_table
+from pipeline.camera import stable_table, calibrate
 from pipeline.tracker import load_extractor
 
 
@@ -27,6 +28,37 @@ class CameraTests(unittest.TestCase):
         _,masks=self.masks()
         for i in range(6):masks[i]=np.roll(masks[i],110,axis=1)
         with self.assertRaises(ValueError):stable_table(masks)
+
+    def test_shallow_fifth_vertex_on_short_rail_uses_validated_line_fit(self):
+        # Reduced contour geometry from the failed recording: the far rail has
+        # an 11-pixel bump. RDP skips four vertices, going from five to three.
+        points=np.array([[701,427],[680,443],[300,440],[282,419],[386,183],[497,172],[599,183]],np.int32)
+        mask=np.zeros((540,960),np.uint8);cv2.fillConvexPoly(mask,points,255)
+        hull=cv2.convexHull(points)
+        self.assertFalse(any(len(cv2.approxPolyDP(hull,cv2.arcLength(hull,True)*e,True))==4
+                             for e in [.012,.018,.025,.035,.045]))
+        corners,scores=stable_table([mask.copy() for _ in range(14)])
+        expected=np.array([[386,179],[597,179],[710,446],[272,442]])/[960,540]
+        self.assertLess(np.max(np.abs(corners-expected)),.025)
+        self.assertGreaterEqual(sum(score>.4 for score in scores),9)
+
+    def test_real_fifth_corner_is_not_silently_forced_into_rectangle(self):
+        points=np.array([[200,60],[340,150],[300,330],[100,330],[60,150]],np.int32)
+        mask=np.zeros((400,400),np.uint8);cv2.fillConvexPoly(mask,points,255)
+        with self.assertRaisesRegex(ValueError,'quadrilateral'):
+            stable_table([mask.copy() for _ in range(14)])
+
+    def test_failure_saves_frames_masks_and_reason_before_source_cleanup(self):
+        frame=np.zeros((540,960,3),np.uint8)
+        cap=MagicMock();cap.read.return_value=(True,frame)
+        with tempfile.TemporaryDirectory() as tmp,patch('pipeline.camera.cv2.VideoCapture',return_value=cap):
+            with self.assertRaisesRegex(ValueError,'Calibration diagnostics'):
+                calibrate(Path('source.mp4'),600,Path(tmp))
+            debug=Path(tmp)/'calibration-debug'
+            self.assertTrue((debug/'frame-00.jpg').is_file())
+            self.assertTrue((debug/'mask-00.png').is_file())
+            self.assertIn('Not enough',json.loads((debug/'failure.json').read_text())['error'])
+            cap.release.assert_called_once()
 
     def colour_frame(self,hue):
         hsv=np.zeros((300,400,3),np.uint8);hsv[:]=[15,40,70]

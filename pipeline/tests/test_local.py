@@ -1,4 +1,6 @@
 import json
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import tempfile
 import threading
@@ -139,6 +141,79 @@ class LocalTests(unittest.TestCase):
         with patch.object(self.store,'upload',side_effect=OSError('offline')):
             with self.assertRaises(OSError): local.publish_batch(self.store,self.directory,self.batch,skip_review=True)
         self.assertEqual(self.store.publications,[]); self.assertNotIn('publishedAt',self.batch)
+        self.assertTrue(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
+
+    def test_successful_publication_cleans_bulk_but_keeps_receipts_and_json_reports(self):
+        work=self.directory/'fresh000000'
+        for name in ('motion.csv','tracks.json.gz','table-preview.jpg'): (work/name).write_bytes(b'bulk')
+        (work/'analysis.json').write_text('{"results":[]}',encoding='utf-8')
+        local.save_review(self.directory,self.batch,[])
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertFalse(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
+        self.assertFalse((work/'fresh000000-0.mp4').exists())
+        for name in ('motion.csv','tracks.json.gz','table-preview.jpg'): self.assertFalse((work/name).exists())
+        self.assertTrue((work/'analysis.json').exists())
+        self.assertTrue((self.directory/'review.json').exists())
+        directory,receipt=local.load_batch(self.directory)
+        self.assertTrue(receipt['cleanedAt']);self.assertGreater(receipt['cleanupBytes'],0)
+        self.assertEqual(receipt['matches'][0]['videoId'],'fresh000000')
+        self.assertEqual(local.cleanup_published_batch(directory),0)
+
+    def test_pending_review_and_failed_batches_are_not_cleaned(self):
+        clip=local.media_path(self.directory,'clips/fresh000000-0.mp4')
+        self.assertEqual(local.cleanup_published_batch(self.directory),0)
+        self.assertTrue(clip.exists())
+        self.batch['publishedAt']='2026-12-22T00:00:00Z'
+        self.batch['results']['fresh000000']['status']='failed'
+        local.write_json(self.directory/'batch.json',self.batch)
+        self.assertEqual(local.cleanup_published_batch(self.directory),0)
+        self.assertTrue(clip.exists())
+
+    def test_finished_calibration_images_cleaned_but_json_and_unknown_files_kept(self):
+        debug=self.directory/'fresh000000'/'calibration-debug';debug.mkdir()
+        for name in ('frame-00.jpg','mask-00.png','consensus.png','fitted.jpg','samples.json','notes.jpg'):
+            (debug/name).write_bytes(b'fixture')
+        self.assertEqual(local.cleanup_published_batch(self.directory),0)
+        self.assertTrue((debug/'frame-00.jpg').is_file())
+        local.save_review(self.directory,self.batch,[])
+        local.publish_batch(self.store,self.directory,self.batch)
+        for name in ('frame-00.jpg','mask-00.png','consensus.png','fitted.jpg'):
+            self.assertFalse((debug/name).exists())
+        self.assertTrue((debug/'samples.json').is_file())
+        self.assertTrue((debug/'notes.jpg').is_file())
+
+    def test_cloud_publication_failure_keeps_all_local_media(self):
+        local.save_review(self.directory,self.batch,['fresh000000-0'])
+        with patch.object(self.store,'publish',side_effect=OSError('state save failed')):
+            with self.assertRaises(OSError):local.publish_batch(self.store,self.directory,self.batch)
+        self.assertNotIn('publishedAt',local.load_batch(self.directory)[1])
+        self.assertTrue(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
+
+    def test_cleanup_refuses_paths_outside_batch_root(self):
+        with self.assertRaises(ValueError):local.cleanup_published_batch(self.root)
+
+    def test_cleanup_does_not_follow_directory_links_or_remove_unknown_files(self):
+        outside=self.root/'outside';outside.mkdir()
+        protected=outside/'important.mp4';protected.write_bytes(b'keep')
+        link=self.directory/'media'/'clips'/'linked'
+        try:link.symlink_to(outside,target_is_directory=True)
+        except OSError:self.skipTest('Directory symlinks unavailable on this platform')
+        note=self.directory/'my-notes.txt';note.write_text('keep',encoding='utf-8')
+        local.save_review(self.directory,self.batch,[])
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(protected.read_bytes(),b'keep');self.assertTrue(note.exists())
+
+    def test_cleanup_prunes_junction_directories(self):
+        junction=self.directory/'media'/'clips'/'junction';junction.mkdir()
+        protected=junction/'protected.mp4';protected.write_bytes(b'keep')
+        local.save_review(self.directory,self.batch,[])
+        with patch.object(Path,'is_junction',lambda path:path==junction,create=True):
+            local.publish_batch(self.store,self.directory,self.batch)
+        self.assertEqual(protected.read_bytes(),b'keep')
+
+    def test_global_cleanup_leaves_an_unpublished_batch_untouched(self):
+        self.assertEqual(local.cleanup_completed_batches(),0)
+        self.assertTrue(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
 
     def test_missing_media_validated_before_any_upload(self):
         self.batch['selectionMode']='automatic'
@@ -163,10 +238,65 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(self.store.publications[0][1]['videos']['alreadydone0']['pipelineVersion'],'2')
 
     def test_analysis_failure_is_not_recorded_as_complete(self):
+        before=set(local.BATCHES.iterdir())
         with patch('pipeline.local.analyze_match',side_effect=ValueError('No shots detected')):
-            directory=local.stage_batch(self.store,self.cfg,1,matches=[match('failed00000')])
+            with self.assertRaisesRegex(RuntimeError,'BATCH STOPPED'):
+                local.stage_batch(self.store,self.cfg,1,matches=[match('failed00000')])
+        directory=next(iter(set(local.BATCHES.iterdir())-before))
         _,batch=local.load_batch(directory)
         self.assertEqual(batch['results']['failed00000']['status'],'failed')
+        self.assertEqual(self.store.publications,[])
+
+    def stopped_batch(self):
+        before=set(local.BATCHES.iterdir())
+        def analyze(store,m,directory,cfg,**kwargs):
+            if m['videoId']=='fail0000000':raise ValueError('Sign in to confirm you are not a bot')
+            return fixture_analyze(store,m,directory,cfg,**kwargs)
+        with patch('pipeline.local.analyze_match',side_effect=analyze) as analyze_mock:
+            with self.assertRaisesRegex(RuntimeError,'BATCH STOPPED') as error:
+                local.stage_batch(self.store,self.cfg,3,matches=[match(v) for v in ['good0000000','fail0000000','later000000']])
+        directory=next(iter(set(local.BATCHES.iterdir())-before))
+        return directory,local.load_batch(directory)[1],analyze_mock,error
+
+    def test_first_failure_stops_all_later_videos_and_preserves_completed_work(self):
+        directory,batch,analyze,error=self.stopped_batch()
+        self.assertEqual(analyze.call_count,2)
+        self.assertEqual(batch['stoppedVideoId'],'fail0000000')
+        self.assertEqual(batch['progress'],dict(total=3,completed=1,failed=1,notAttempted=1,candidates=2))
+        self.assertNotIn('later000000',batch['results'])
+        self.assertTrue(local.media_path(directory,'clips/good0000000-0.mp4').exists())
+        self.assertIn('Nothing uploaded',str(error.exception))
+        self.assertEqual(self.store.uploads,[]);self.assertEqual(self.store.publications,[])
+
+    def test_resume_retries_failed_and_unattempted_but_not_completed_videos(self):
+        directory,batch,_,_=self.stopped_batch()
+        completed_at=batch['results']['good0000000']['completedAt']
+        with patch('pipeline.local.analyze_match',side_effect=fixture_analyze) as analyze:
+            local.process_batch(self.store,directory,batch)
+        self.assertEqual([c.args[1]['videoId'] for c in analyze.call_args_list],['fail0000000','later000000'])
+        self.assertEqual(batch['results']['good0000000']['completedAt'],completed_at)
+        self.assertEqual(batch['progress']['completed'],3)
+        self.assertNotIn('stoppedAt',batch)
+        self.assertEqual(self.store.uploads,[])
+
+    def test_incomplete_batches_cannot_publish_or_report_success(self):
+        directory,batch,_,_=self.stopped_batch()
+        with self.assertRaisesRegex(ValueError,'incomplete batch'):
+            local.publish_batch(self.store,directory,batch)
+        self.assertEqual(self.store.uploads,[]);self.assertEqual(self.store.publications,[])
+        self.assertNotIn('publishedAt',batch)
+
+    def test_cli_reports_failure_to_stderr_and_returns_nonzero(self):
+        output=io.StringIO()
+        with patch('pipeline.local.main',side_effect=RuntimeError('BATCH STOPPED: 0/20 completed')),redirect_stderr(output):
+            self.assertEqual(local.cli(),1)
+        self.assertIn('ERROR:',output.getvalue());self.assertIn('0/20',output.getvalue())
+
+    def test_legacy_partial_publication_does_not_report_all_videos_completed(self):
+        directory,batch,_,_=self.stopped_batch()
+        batch['publishedAt']='2026-12-22T00:00:00Z'
+        with self.assertRaisesRegex(ValueError,'partially processed'):
+            local.publish_batch(self.store,directory,batch)
         self.assertEqual(self.store.publications,[])
 
     def test_staged_paths_cannot_escape_batch(self):
@@ -185,6 +315,7 @@ class LocalTests(unittest.TestCase):
         try:
             with urllib.request.urlopen(url+'/data') as response: data=json.load(response)
             self.assertEqual(data['approved'],[])
+            self.assertEqual(data['progress'],dict(total=1,completed=1,failed=0,notAttempted=0,candidates=2))
             request=urllib.request.Request(url+'/clip/0',headers={'Range':'bytes=2-5'})
             with urllib.request.urlopen(request) as response:
                 self.assertEqual(response.status,206); self.assertEqual(response.read(),b'2345')

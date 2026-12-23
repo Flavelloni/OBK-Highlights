@@ -55,17 +55,25 @@ def discover_stage(store, cfg, max_videos=None):
 
 def download(match, destination, cfg):
     import yt_dlp
+    from pipeline.youtube_session import cookie_file, authentication_hint
+    session = cookie_file()
     opts = dict(format=f"bv[height<={cfg['maxDownloadHeight']}][ext=mp4]/b[height<={cfg['maxDownloadHeight']}][ext=mp4]/bv[height<={cfg['maxDownloadHeight']}]/b[height<={cfg['maxDownloadHeight']}]",
         outtmpl=str(destination / 'source.%(ext)s'), noplaylist=True, quiet=True, no_warnings=False,
         retries=5, fragment_retries=5, socket_timeout=45, concurrent_fragment_downloads=2,
         js_runtimes={'node': {}}, remote_components={'ejs:github'},
         match_filter=lambda info, *, incomplete: 'Live broadcasts are not processed' if info.get('is_live') else None)
-    if cookie_file := os.environ.get('YOUTUBE_COOKIES_FILE'): opts['cookiefile'] = cookie_file
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(match['sourceUrl'], download=False)
-        if info.get('is_live') or info.get('live_status') == 'is_upcoming': raise ValueError('Recording is not complete')
-        if not info.get('duration') or info['duration'] > cfg['maxVideoSeconds']: raise ValueError('Recording duration exceeds the processing limit')
-        ydl.download([match['sourceUrl']])
+    if session: opts['cookiefile'] = str(session)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(match['sourceUrl'], download=False)
+            if info.get('is_live') or info.get('live_status') == 'is_upcoming': raise ValueError('Recording is not complete')
+            if not info.get('duration') or info['duration'] > cfg['maxVideoSeconds']: raise ValueError('Recording duration exceeds the processing limit')
+            ydl.download([match['sourceUrl']])
+    except yt_dlp.utils.DownloadError as error:
+        message = str(error).lower()
+        if any(s in message for s in ('not a bot', 'sign in', 'sign-in', 'login required', 'cookies are no longer valid')):
+            raise RuntimeError(authentication_hint(bool(session))) from None
+        raise
     files = [p for p in destination.glob('source.*') if p.suffix in ('.mp4', '.webm', '.mkv')]
     if len(files) != 1: raise ValueError('Expected one downloaded recording')
     return files[0]

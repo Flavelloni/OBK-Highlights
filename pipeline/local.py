@@ -7,7 +7,9 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import shutil
+import sys
 import uuid
 
 from pipeline import discovery
@@ -71,6 +73,19 @@ def candidate_rows(batch):
     return [h for result in batch['results'].values() if result['status'] == 'complete' for h in result['highlights']]
 
 
+def batch_progress(batch):
+    ids = [m['videoId'] for m in batch.get('matches', [])] or list(batch['results'])
+    states = [batch['results'].get(v, {}).get('status') for v in ids]
+    return dict(total=len(ids), completed=states.count('complete'), failed=states.count('failed'),
+                notAttempted=sum(s not in ('complete', 'failed') for s in states), candidates=len(candidate_rows(batch)))
+
+
+def progress_text(batch):
+    p = batch_progress(batch)
+    return (f"{p['completed']}/{p['total']} recordings completed; {p['failed']} failed; "
+            f"{p['notAttempted']} not attempted; {p['candidates']} candidate clips")
+
+
 def save_review(directory, batch, approved):
     ids = [h['id'] for h in candidate_rows(batch)]
     if len(set(approved)) != len(approved) or not set(approved).issubset(ids): raise ValueError('Unknown or duplicate highlight selection')
@@ -91,6 +106,69 @@ def approved_rows(directory, batch, skip_review=False):
     return [dict(h, selection='human-reviewed') for h in rows if h['id'] in approved]
 
 
+def cleanup_published_batch(directory):
+    """Remove generated bulk files only after durable, fully successful publication.
+
+    Keep batch/review receipts and compact JSON diagnostics for history and
+    reprocessing. Never follow directory junctions/symlinks or clean failed work.
+    """
+    directory, batch = load_batch(directory)
+    if directory.parent != BATCHES.resolve(): raise ValueError('Cleanup requires a direct batch folder')
+    video_ids = {m['videoId'] for m in batch['matches']}
+    if (not batch.get('publishedAt') or not video_ids
+            or any(batch['results'].get(v, {}).get('status') != 'complete' for v in video_ids)):
+        return 0
+    if batch.get('cleanedAt'): return 0
+
+    def link(path):
+        return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+
+    targets = []
+    for parent, dirs, files in os.walk(directory, followlinks=False):
+        parent = Path(parent)
+        dirs[:] = [d for d in dirs if not link(parent / d) and (parent / d).resolve().is_relative_to(directory)]
+        for name in files:
+            path = parent / name
+            if link(path) or not path.resolve().is_relative_to(directory): continue
+            parts = path.relative_to(directory).parts
+            media = (len(parts) >= 3 and parts[0] == 'media' and parts[1] in ('clips', 'posters', 'players')
+                     and path.suffix.lower() in ('.mp4', '.webm', '.mkv', '.jpg', '.jpeg', '.png'))
+            worker = (len(parts) == 2 and parts[0] in video_ids and (
+                name in ('motion.csv', 'tracks.json.gz', 'table-preview.jpg')
+                or (name.startswith(('source.', 'player-', parts[0] + '-'))
+                    and path.suffix.lower() in ('.mp4', '.webm', '.mkv', '.part', '.ytdl', '.jpg', '.jpeg', '.png'))))
+            calibration = (len(parts) == 3 and parts[0] in video_ids and parts[1] == 'calibration-debug'
+                and re.fullmatch(r'(?:frame-\d{2}\.jpg|mask-\d{2}\.png|consensus\.png|fitted\.jpg)', name))
+            if media or worker or calibration: targets.append(path)
+    removed, errors = 0, 0
+    for path in targets:
+        try:
+            if link(path) or not path.resolve().is_relative_to(directory):
+                raise ValueError('Cleanup target changed or escaped the batch')
+            size = path.stat().st_size
+            path.unlink()
+            removed += size
+        except OSError as error:
+            errors += 1
+            print(f'Cleanup deferred for {path.name}: {error}')
+    if not errors:
+        batch.update(cleanedAt=now(), cleanupBytes=batch.get('cleanupBytes', 0) + removed)
+        write_json(directory / 'batch.json', batch)
+    if removed: print(f'Cleaned {removed / 1024**2:.1f} MiB from {directory.name}; small JSON receipts/reports kept.')
+    return removed
+
+
+def cleanup_completed_batches():
+    removed = 0
+    for path in sorted(BATCHES.iterdir()):
+        if not path.is_dir() or path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()): continue
+        if not (path / 'batch.json').is_file(): continue
+        try: removed += cleanup_published_batch(path)
+        except (OSError, ValueError, KeyError) as error:
+            print(f'Cleanup skipped for {path.name}: {error}')
+    return removed
+
+
 def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_review=True):
     matches = discovery.discover(cfg) if matches is None else matches
     ledger = cloud.read('processing/state.json', private=True, default={'videos': {}})
@@ -105,29 +183,60 @@ def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_revie
                  reprocess=reprocess, selectionMode='review' if for_review else 'automatic')
     write_json(directory / 'batch.json', batch)
     print(f'Batch: {directory}', flush=True)
-    for index, match in enumerate(selected):
-        video_id = match['videoId']; work = directory / video_id; work.mkdir()
-        print(f"[{index+1}/{len(selected)}] {match['tournament']}: " + ' vs '.join(p['name'] for p in match['players']), flush=True)
+    process_batch(cloud, directory, batch)
+    return directory
+
+
+def process_batch(cloud, directory, batch):
+    """Resume only incomplete videos. Abort on the FIRST failure, before uploads."""
+    cfg = batch['config']
+    batch.setdefault('selectionMode', 'review')
+    for index, match in enumerate(batch['matches']):
+        video_id = match['videoId']
+        if batch['results'].get(video_id, {}).get('status') == 'complete': continue
+        work = directory / video_id; work.mkdir(exist_ok=True)
+        print(f"[{index+1}/{len(batch['matches'])}] {match['tournament']}: " + ' vs '.join(p['name'] for p in match['players']), flush=True)
         result = dict(status='failed', attemptedAt=now(), pipelineVersion=cfg['pipelineVersion'])
         try:
-            rows = analyze_match(StagingStore(directory, cloud), match, work, cfg, for_review=for_review)
+            rows = analyze_match(StagingStore(directory, cloud), match, work, cfg,
+                for_review=batch.get('selectionMode') != 'automatic')
             result.update(status='complete', highlights=rows, completedAt=now())
         except Exception as error:
-            print(f'{video_id}: {type(error).__name__}: {error}', flush=True)
-            result.update(error=str(error)[:1500], retryAfter=(datetime.now(timezone.utc)+timedelta(hours=20)).isoformat())
+            message = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', str(error))[:1500]
+            result.update(error=message, errorType=type(error).__name__,
+                retryAfter=(datetime.now(timezone.utc)+timedelta(hours=20)).isoformat())
         finally:
             batch['results'][video_id] = result
+            batch['progress'] = batch_progress(batch)
+            if result['status'] != 'complete':
+                batch.update(stoppedAt=now(), stoppedVideoId=video_id)
             write_json(directory / 'batch.json', batch)
             # Only this batch's disposable downloaded recording, not staged clips.
             for path in work.glob('source.*'):
                 if path.is_file() and path.suffix in ('.mp4', '.webm', '.mkv', '.part', '.ytdl'): path.unlink()
-    print(f'{len(candidate_rows(batch))} candidates staged locally. No uploads yet.', flush=True)
-    return directory
+        if result['status'] != 'complete':
+            raise RuntimeError(f"First failure: {video_id}: {result.get('error', 'Processing interrupted')}.\n"
+                f"BATCH STOPPED: {progress_text(batch)}. Nothing uploaded or published.\n"
+                f"Completed local work is preserved. After resolving the error, resume with:\n"
+                f'.\\update-highlights.ps1 -Action resume -Batch "{directory}"')
+    batch.pop('stoppedAt', None); batch.pop('stoppedVideoId', None)
+    batch['progress'] = batch_progress(batch)
+    write_json(directory / 'batch.json', batch)
+    print(f'Analysis finished: {progress_text(batch)}. No uploads yet.', flush=True)
 
 
 def publish_batch(cloud, directory, batch, skip_review=False):
     if batch.get('publishedAt'):
+        p = batch_progress(batch)
+        if p['completed'] != p['total']:
+            raise ValueError(f'This older batch was only partially processed: {progress_text(batch)}. '
+                             'Its publication marker does not mean all recordings completed. Explicit reprocessing is required.')
+        cleanup_published_batch(directory)
         print('This batch was already published.'); return
+    progress = batch_progress(batch)
+    if progress['completed'] != progress['total']:
+        raise ValueError(f'Cannot publish an incomplete batch: {progress_text(batch)}. '
+                         'Nothing uploaded. Use -Action resume to retry failed/unprocessed recordings.')
     rows = approved_rows(directory, batch, skip_review)
     # Validate every file BEFORE the first upload, and upload only approved media.
     names = sorted({name for row in rows for name in row['objects']})
@@ -145,8 +254,8 @@ def publish_batch(cloud, directory, batch, skip_review=False):
     batch.update(publishedAt=now(), publishedIds=sorted(approved_ids))
     write_json(directory / 'batch.json', batch)
     print(f'Published {len(rows)} highlights; {count} retained. Reload the website to see them.')
-    if failed := sum(r['status'] != 'complete' for r in batch['results'].values()):
-        print(f'{failed} recordings failed and will be retried on your next update.')
+    try: cleanup_published_batch(directory)
+    except (OSError, ValueError, KeyError) as error: print(f'Published successfully; local cleanup will retry later: {error}')
 
 
 def local_store():
@@ -157,15 +266,30 @@ def local_store():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['update', 'reprocess', 'resume', 'review', 'publish', 'check'])
+    parser.add_argument('action', choices=['update', 'reprocess', 'resume', 'review', 'publish', 'check', 'check-cookies', 'cleanup'])
+    parser.add_argument('--cookies-file', type=Path, help='Authorized Netscape export outside the repository; never saved in batch metadata')
     parser.add_argument('--max-videos', type=int, default=20, choices=range(1, 21))
     parser.add_argument('--batch', type=Path, action='append', default=[])
     parser.add_argument('--skip-review', action='store_true')
     args = parser.parse_args()
+    if args.cookies_file is not None: os.environ['YOUTUBE_COOKIES_FILE'] = str(args.cookies_file.resolve())
+    if args.action in ('update', 'reprocess', 'resume', 'check-cookies'):
+        from pipeline.youtube_session import cookie_file
+        session = cookie_file()
+        if args.action == 'check-cookies':
+            if not session: raise ValueError('No cookie file configured. Pass -CookiesFile with the path to your export.')
+            print('Cookie export format, YouTube domains and expiry checked locally. No cookie values displayed. '
+                  'No network requests made; this does not prove YouTube will accept the session.')
+            return
     if args.skip_review and args.action not in ('update', 'reprocess', 'resume', 'publish'): parser.error('--skip-review does not apply to this action')
     if args.action in ('review', 'publish', 'resume') and len(args.batch) != 1: parser.error('Exactly one --batch is required')
     if args.action == 'reprocess' and not args.batch: parser.error('Give one or more old --batch folders to reprocess')
+    if args.action == 'cleanup' and args.batch: parser.error('cleanup scans finished batches; no --batch is needed')
     with exclusive_update():
+        if args.action == 'cleanup':
+            removed = cleanup_completed_batches()
+            print(f'Local cleanup finished: {removed / 1024**2:.1f} MiB removed. Pending/failed batches untouched.')
+            return
         if args.action == 'check':
             cloud = local_store()
             feed = cloud.read('feed.json', default={'highlights': []})
@@ -175,8 +299,9 @@ def main():
         directory = args.batch[0] if args.batch else None
         if args.action in ('update', 'reprocess'):
             if args.action == 'update' and args.batch: parser.error('Use resume to finish a pending batch or reprocess to analyze old recordings again')
+            cleanup_completed_batches()
             pending = [p for p in BATCHES.glob('*/batch.json') if not json.loads(p.read_text(encoding='utf-8')).get('publishedAt')]
-            if pending: raise RuntimeError(f'An unpublished batch exists. Resume it with -Action review -Batch "{pending[0].parent}", then -Action publish; do not redownload it.')
+            if pending: raise RuntimeError(f'An unfinished batch exists. Resume it with -Action resume -Batch "{pending[0].parent}". Completed recordings will not be processed again.')
             cloud = local_store()
             matches = None
             if args.action == 'reprocess':
@@ -186,15 +311,37 @@ def main():
                 reprocess=args.action == 'reprocess', for_review=not args.skip_review)
             if directory is None: return
         directory, batch = load_batch(directory)
-        if batch.get('publishedAt'): print('This batch was already published.'); return
+        if batch.get('publishedAt'):
+            p = batch_progress(batch)
+            if p['completed'] != p['total']:
+                raise ValueError(f'This older batch was only partially processed: {progress_text(batch)}. '
+                                 'It must be explicitly reprocessed; it is not a completed batch.')
+            cleanup_published_batch(directory)
+            print('This batch was already published.'); return
+        if args.action == 'resume':
+            if args.skip_review and batch.get('selectionMode') == 'review':
+                parser.error('This batch requires review; resume without --skip-review')
+            cloud = local_store()
+            process_batch(cloud, directory, batch)
+        elif args.action == 'review':
+            print(f'Reviewing local results: {progress_text(batch)}. This action does not publish.', flush=True)
         if args.action in ('update', 'reprocess', 'resume', 'review') and not args.skip_review and candidate_rows(batch):
             from pipeline.review import review_batch
             review_batch(directory, batch)
         if args.action in ('update', 'reprocess', 'resume', 'publish'):
-            publish_batch(cloud if args.action in ('update', 'reprocess') else local_store(), directory, batch, args.skip_review)
+            publish_batch(cloud if args.action in ('update', 'reprocess', 'resume') else local_store(), directory, batch, args.skip_review)
 
 
-if __name__ == '__main__':
-    try: main()
-    except KeyboardInterrupt: print('\nStopped. Any staged batch is kept for review/publish later.'); raise SystemExit(130)
-    except Exception as error: print(f'Update stopped: {error}'); raise SystemExit(1)
+def cli():
+    try:
+        main()
+        return 0
+    except KeyboardInterrupt:
+        print('\nStopped. Any staged batch is kept for review/publish later.', file=sys.stderr, flush=True)
+        return 130
+    except Exception as error:
+        print(f'ERROR: Update stopped: {error}', file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == '__main__': raise SystemExit(cli())
