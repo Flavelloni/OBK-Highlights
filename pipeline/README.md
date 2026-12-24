@@ -60,7 +60,6 @@ See the root README for commands, login and resume instructions.
   metadata, crops and approval provenance are retained. Full-match processing
   status is not changed. Same-recording camera calibration can be reused across
   sections, but never transferred silently between different source recordings.
-- `music.py`: original opt-in instrumental; no commercial tracks or samples.
 
 `python -m pipeline.local review --batch .work/batches/NAME` saves only.
 `python -m pipeline.local publish --batch .work/batches/NAME` publishes the

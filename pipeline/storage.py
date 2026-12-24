@@ -87,7 +87,7 @@ class CloudStore:
         blob.upload_from_string(json.dumps(value, ensure_ascii=False, allow_nan=False), content_type='application/json; charset=utf-8')
 
     def upload(self, name, path, content_type):
-        if not name.startswith((*PREFIXES, 'music/')) or '..' in name: raise ValueError('Unexpected object prefix')
+        if not name.startswith(PREFIXES) or '..' in name: raise ValueError('Unexpected object prefix')
         blob = self.media.blob(name); blob.cache_control = 'public, max-age=86400'
         blob.upload_from_filename(str(path), content_type=content_type, checksum='auto')
         return self.url(name)
@@ -104,7 +104,7 @@ class CloudStore:
         kept, removed = retain(merged, config['maxHighlights'], config['maxMediaBytes'], config['maxAgeDays'])
         removed.extend(replaced)
         now = datetime.now(timezone.utc).isoformat()
-        self.write('feed.json', dict(schemaVersion=1, updatedAt=now, musicUrl=config.get('musicUrl'),
+        self.write('feed.json', dict(schemaVersion=1, updatedAt=now,
             highlights=kept, retention=dict(maxHighlights=config['maxHighlights'], maxBytes=config['maxMediaBytes'])))
         # The feed never refers to objects removed below. Save tombstones before
         # deletion so a rerun cannot resurrect retained-out recordings.

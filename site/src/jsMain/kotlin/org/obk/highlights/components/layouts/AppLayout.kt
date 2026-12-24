@@ -10,8 +10,8 @@ import com.varabyte.kobweb.silk.components.icons.fa.*
 import com.varabyte.kobweb.silk.components.text.SpanText
 
 @Composable
-fun AppLayout(playerLabel: String, filterActive: Boolean, musicOn: Boolean, onFilter: () -> Unit,
-              onMusic: () -> Unit, onHome: () -> Unit, content: @Composable () -> Unit) {
+fun AppLayout(playerLabel: String, filterActive: Boolean, onFilter: () -> Unit,
+              onHome: () -> Unit, content: @Composable () -> Unit) {
     Column(Modifier.attrsModifier { classes("app") }) {
         Row(Modifier.attrsModifier { classes("app-header") }) {
             Button(onClick = { onHome() }, modifier = Modifier.attrsModifier { classes("brand"); attr("aria-label", "OBK Highlights home") }) {
@@ -19,10 +19,6 @@ fun AppLayout(playerLabel: String, filterActive: Boolean, musicOn: Boolean, onFi
                 Column { SpanText("OBK", Modifier.attrsModifier { classes("brand-club") }); SpanText("HIGHLIGHTS", Modifier.attrsModifier { classes("brand-title") }) }
             }
             Row(Modifier.attrsModifier { classes("header-controls") }) {
-                Button(onClick = { onMusic() }, modifier = Modifier.attrsModifier {
-                    classes("icon-button"); attr("aria-label", if (musicOn) "Mute music" else "Play music")
-                    attr("aria-pressed", musicOn.toString()); attr("title", if (musicOn) "Music on" else "Music off")
-                }) { if (musicOn) FaVolumeHigh() else FaVolumeXmark() }
                 Button(onClick = { onFilter() }, modifier = Modifier.attrsModifier {
                     classes("filter-button"); if (filterActive) classes("selected")
                     attr("aria-label", "Filter highlights by player, tournament and shot type")

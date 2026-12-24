@@ -14,6 +14,5 @@
   "maxHighlights": 200,
   "maxMediaBytes": 2147483648,
   "maxAgeDays": 0,
-  "pipelineVersion": "6",
-  "musicUrl": "https://storage.googleapis.com/ballbuddy-97095-obk-highlights/music/table-side.m4a"
+  "pipelineVersion": "6"
 }

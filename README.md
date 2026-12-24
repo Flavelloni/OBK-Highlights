@@ -1,7 +1,7 @@
 # OBK Highlights
 
 Video-first pool reels from Oslo Biljardklubb: long pots, banks and kicks,
-with player photos, optional music, and player/tournament/shot-type filters.
+with player photos and player/tournament/shot-type filters.
 
 Website: **https://flavelloni.github.io/OBK-Highlights/**
 
@@ -272,7 +272,7 @@ infra/                      # isolated cloud-resource documentation
 
 Java 25 and Kobweb CLI match the shotprediction site. Run `kobweb run` inside
 `site`, then open **http://localhost:8082/OBK-Highlights/**. Only the active reel
-plays; adjacent reels preload metadata, not the whole collection. Music is opt-in.
+plays; adjacent reels preload metadata, not the whole collection. Playback is silent.
 Player filters select match participants, not an inferred shooter. Filters can
 combine a player, a tournament and a shot type; Home clears all filters.
 Only tournaments with currently published highlights appear in the selector.
@@ -285,13 +285,6 @@ scheduled PC task or YouTube-cookie secret is needed.
 Firebase project **ballbuddy-97095** is shared with 8ballbuddy, but this app uses
 dedicated public-media and private-state buckets. The existing daily-challenge
 backend is unchanged. See [infra/README.md](infra/README.md).
-
-## Music
-
-`pipeline/music.py` generates an original instrumental backing loop. To replace
-it, upload audio you are authorized to use and update `musicUrl` in both
-`pipeline/config.json` and `site/src/jsMain/resources/public/config.json`.
-Commercial recordings by the previously named artists are not bundled.
 
 ## Verify
 

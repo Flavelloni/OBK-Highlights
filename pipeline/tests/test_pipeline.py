@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from pathlib import Path
 import tempfile
 from pipeline.discovery import flight_objects, parse_tournaments, parse_matches
@@ -53,6 +53,22 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class RetentionTests(unittest.TestCase):
+    def test_publication_ignores_music_even_from_older_batch_configuration(self):
+        store=CloudStore.__new__(CloudStore)
+        store.read=lambda *a,**kw: {'highlights':[],'musicUrl':'https://media.test/old.m4a'}
+        store.write=MagicMock();store.client=MagicMock();store.media=MagicMock()
+        store.client.list_blobs.return_value=[]
+        cfg=dict(maxHighlights=200,maxMediaBytes=2147483648,maxAgeDays=0,musicUrl='https://media.test/old.m4a')
+        self.assertEqual(store.publish([],{'videos':{}},cfg),0)
+        feed=store.write.call_args_list[0].args[1]
+        self.assertNotIn('musicUrl',feed)
+        self.assertEqual(feed['highlights'],[])
+
+    def test_music_uploads_are_no_longer_supported(self):
+        store=CloudStore.__new__(CloudStore)
+        with self.assertRaisesRegex(ValueError,'prefix'):
+            store.upload('music/old.m4a',Path('unused.m4a'),'audio/mp4')
+
     def row(self, id, date, size=40): return dict(id=id,playedAt=date,mediaBytes=size,startSeconds=0)
     def test_newest_retained_by_count_and_bytes_and_oldest_removed(self):
         rows=[self.row('old','2026-12-01'),self.row('middle','2026-12-10'),self.row('new','2026-12-19')]

@@ -15,7 +15,6 @@ import org.obk.highlights.components.sections.FilterPanel
 import org.obk.highlights.components.sections.HighlightReel
 import org.obk.highlights.data.loadFeed
 import org.obk.highlights.model.Feed
-import org.w3c.dom.HTMLAudioElement
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.KeyboardEvent
 
@@ -30,8 +29,6 @@ fun HomePage() {
     var tournament by remember { mutableStateOf<String?>(null) }
     var filtersOpen by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf(0) }
-    var musicOn by remember { mutableStateOf(false) }
-    val audio = remember { (document.createElement("audio") as HTMLAudioElement).apply { loop = true; volume = 0.22; preload = "none" } }
     val shots = remember(feed, player, category, tournament) { feed?.highlights.orEmpty().filter { h -> (player == null || h.players.any { it.id == player }) && (category == null || category in h.tags) && (tournament == null || tournament == h.tournamentId) } }
     fun move(delta: Int) {
         val index = (active + delta).coerceIn(0, (shots.size - 1).coerceAtLeast(0))
@@ -42,7 +39,6 @@ fun HomePage() {
         error = null
         try { feed = loadFeed() } catch (e: Throwable) { error = e.message ?: "Unable to load highlights." }
     }
-    LaunchedEffect(feed) { feed?.musicUrl?.let { audio.src = it } }
     DisposableEffect(shots) {
         active = 0
         val root = document.getElementById("reels")
@@ -70,20 +66,17 @@ fun HomePage() {
         window.addEventListener("keydown", handler)
         onDispose { window.removeEventListener("keydown", handler) }
     }
-    DisposableEffect(Unit) { onDispose { audio.pause() } }
-    DisposableEffect(musicOn, active) {
+    DisposableEffect(active) {
         val visible: (org.w3c.dom.events.Event) -> Unit = {
-            if (document.asDynamic().hidden == true) { audio.pause(); document.querySelectorAll("video").asDynamic().forEach(js("v => v.pause()")) }
-            else { if (musicOn) audio.play().catch { null }; (document.querySelector(".highlight-reel[data-index='$active'] video") as? org.w3c.dom.HTMLVideoElement)?.play()?.catch { null } }
+            if (document.asDynamic().hidden == true) { document.querySelectorAll("video").asDynamic().forEach(js("v => v.pause()")) }
+            else { (document.querySelector(".highlight-reel[data-index='$active'] video") as? org.w3c.dom.HTMLVideoElement)?.play()?.catch { null } }
         }
         document.addEventListener("visibilitychange", visible)
         onDispose { document.removeEventListener("visibilitychange", visible) }
     }
     val label = feed?.players?.find { it.id == player }?.name?.substringBefore(' ') ?: "Filters"
     val filterActive = player != null || category != null || tournament != null
-    AppLayout(label, filterActive, musicOn, { filtersOpen = true }, {
-        if (musicOn) { audio.pause(); musicOn = false } else if (audio.src.isNotEmpty()) { audio.play().then { musicOn = true }.catch { musicOn = false; null } }
-    }, { player = null; category = null; tournament = null; move(-active) }) {
+    AppLayout(label, filterActive, { filtersOpen = true }, { player = null; category = null; tournament = null; move(-active) }) {
         Box(Modifier.attrsModifier { classes("reels-shell") }) {
             Column(Modifier.attrsModifier { classes("reels"); id("reels"); attr("tabindex", "0"); attr("aria-label", "Oslo Biljardklubb highlights") }) {
                 when {

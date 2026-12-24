@@ -16,6 +16,7 @@ These instructions apply to this entire repository on every task.
   pages, components/layouts, components/sections, components/widgets, data, model.
 - The primary experience is video-first, native vertical scroll-snap reels.
   Preserve the full table and pockets; never force a portrait crop of the cloth.
+- Playback is silent: no background music, audio controls or music URLs in feeds.
 - Check phone and desktop layouts, keyboard controls and the GitHub Pages base path.
 
 ## Processing and backend
