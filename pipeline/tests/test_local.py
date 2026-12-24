@@ -32,8 +32,22 @@ class PocketGateTests(unittest.TestCase):
         for point in [[.02,.02],[.98,.02],[.02,1],[.98,1],[.02,1.98],[.98,1.98]]:
             with self.subTest(point=point): self.assertEqual(self.select(point), [])
 
-    def test_near_a_different_pocket_excludes_banks_and_kicks_too(self):
-        for tags in [['bank'], ['kick'], ['long-pot','bank']]: self.assertEqual(self.select([.05,1.02],tags), [])
+    def test_banks_are_exempt_from_near_pocket_rule(self):
+        for point in [[.02,.02],[.98,.02],[.02,1],[.98,1],[.02,1.98],[.98,1.98]]:
+            for tags in [['bank'],['long-pot','bank'],['bank','kick']]:
+                with self.subTest(point=point,tags=tags):self.assertEqual(len(self.select(point,tags)),1)
+
+    def test_kicks_without_banks_still_obey_near_pocket_rule(self):
+        for tags in [['kick'],['long-pot','kick']]:self.assertEqual(self.select([.05,1.02],tags),[])
+
+    def test_review_mode_also_allows_near_pocket_banks(self):
+        result=self.result([.05,1.02]);result['pots'][0]['tags']=['bank']
+        result['pots'][0].update(cueTrackId=None,measurementScope='object-only',contactInferred=True)
+        self.assertEqual(len(review_highlights(result)),1)
+        result['pots'][0]['tags']=['kick']
+        self.assertEqual(review_highlights(result),[])
+        result['pots'][0]['tags']=['bank'];result['accepted']=False
+        self.assertEqual(review_highlights(result),[])
 
     def test_center_object_ball_allowed_and_threshold_configurable(self):
         self.assertEqual(len(self.select([.5, .5])), 1)
@@ -41,7 +55,8 @@ class PocketGateTests(unittest.TestCase):
         self.assertEqual(len(self.select([.2,.1], threshold=.2)), 1)
 
     def test_missing_or_nonfinite_initial_position_rejected(self):
-        for point in [None, [float('nan'),.5], [1,2,3]]: self.assertEqual(self.select(point), [])
+        for point in [None, [float('nan'),.5], [1,2,3],[-1,.5],[.5,3]]:
+            for tags in [['long-pot'],['bank']]:self.assertEqual(self.select(point,tags), [])
 
     def test_partial_visibility_reaches_review_but_not_automatic_publication(self):
         result=self.result([.5,.5]);result['clearFraction']=.873
@@ -106,6 +121,15 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(len(self.batch['results']),1)
         self.assertFalse((self.directory/'fresh000000/source.mp4').exists())
         self.assertTrue(local.media_path(self.directory,'clips/fresh000000-0.mp4').exists())
+
+    def test_reprocess_does_not_overwrite_explicitly_confirmed_clip_bytes(self):
+        rows=local.candidate_rows(self.batch)
+        protected=dict(rows[0],verification='user-confirmed-bank')
+        self.store.read=lambda name,**kw: ({'highlights':[protected]} if name=='feed.json' else {'videos':{}})
+        local.save_review(self.directory,self.batch,[r['id'] for r in rows])
+        local.publish_batch(self.store,self.directory,self.batch)
+        self.assertFalse(any(n in self.store.uploads for n in rows[0]['objects']))
+        self.assertEqual([r['id'] for r in self.store.publications[0][0]],[rows[1]['id']])
 
     def test_publish_requires_review_and_uploads_only_approved_media(self):
         with self.assertRaises(FileNotFoundError): local.publish_batch(self.store,self.directory,self.batch)
@@ -325,10 +349,69 @@ class LocalTests(unittest.TestCase):
                 self.assertEqual(error.exception.code,403)
             self.assertFalse(saved.is_set())
             request=urllib.request.Request(url+'/save',data=json.dumps(dict(token=data['token'],approved=['fresh000000-0'])).encode(),headers={'Content-Type':'application/json','Origin':url})
-            with urllib.request.urlopen(request) as response: self.assertTrue(json.load(response)['saved'])
+            with urllib.request.urlopen(request) as response:
+                result=json.load(response);self.assertTrue(result['saved']);self.assertFalse(result['published'])
             self.assertTrue(saved.wait(1)); self.assertEqual(len(local.approved_rows(self.directory,self.batch)),1)
             self.assertEqual(self.store.uploads,[])
         finally: server.shutdown();server.server_close();thread.join()
+
+    def test_review_confirms_publication_only_after_publisher_finishes(self):
+        def publish(): local.publish_batch(self.store,self.directory,self.batch)
+        server,saved=create_server(self.directory,self.batch,publisher=publish)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        url=f'http://127.0.0.1:{server.server_port}'
+        try:
+            with urllib.request.urlopen(url+'/data') as response:data=json.load(response)
+            self.assertTrue(data['willPublish'])
+            request=urllib.request.Request(url+'/save',data=json.dumps(dict(token=data['token'],approved=['fresh000000-0'])).encode(),headers={'Content-Type':'application/json','Origin':url})
+            with urllib.request.urlopen(request) as response:result=json.load(response)
+            self.assertEqual(result,dict(saved=True,published=True,approvedCount=1))
+            self.assertTrue(saved.wait(1));self.assertTrue(self.batch['publishedAt'])
+            self.assertEqual(len(self.store.publications),1)
+            with self.assertRaises(urllib.error.HTTPError) as duplicate:
+                urllib.request.urlopen(request)
+            self.assertEqual(duplicate.exception.code,409)
+            self.assertEqual(len(self.store.publications),1)
+        finally:server.shutdown();server.server_close();thread.join()
+
+    def test_resume_review_publishes_once_inside_browser_feedback_callback(self):
+        local.save_review(self.directory,self.batch,['fresh000000-0'])
+        def review(directory,batch,publisher=None):
+            self.assertIsNotNone(publisher)
+            publisher()
+        with patch('sys.argv',['test','resume','--batch',str(self.directory)]), \
+                patch('pipeline.local.local_store',return_value=self.store), \
+                patch('pipeline.review.review_batch',side_effect=review):
+            local.main()
+        self.assertEqual(len(self.store.publications),1)
+
+    def test_browser_publication_error_propagates_to_failed_cli_exit(self):
+        def fail(*args, **kwargs):raise RuntimeError('Google login unavailable')
+        with patch('sys.argv',['test','resume','--batch',str(self.directory)]), \
+                patch('pipeline.local.local_store',return_value=self.store), \
+                patch('pipeline.review.review_batch',side_effect=fail),redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(local.cli(),1)
+        self.assertIn('Google login unavailable',output.getvalue())
+        self.assertEqual(self.store.publications,[])
+
+    def test_review_publication_failure_is_visible_and_selection_is_preserved(self):
+        def fail():raise RuntimeError('Google login unavailable. NEVER_ECHO_SECRET')
+        server,saved=create_server(self.directory,self.batch,publisher=fail)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        url=f'http://127.0.0.1:{server.server_port}'
+        try:
+            with urllib.request.urlopen(url+'/data') as response:data=json.load(response)
+            request=urllib.request.Request(url+'/save',data=json.dumps(dict(token=data['token'],approved=['fresh000000-0'])).encode(),headers={'Content-Type':'application/json','Origin':url})
+            with self.assertRaises(urllib.error.HTTPError) as failure:urllib.request.urlopen(request)
+            self.assertEqual(failure.exception.code,502)
+            result=json.loads(failure.exception.read())
+            self.assertTrue(result['saved']);self.assertFalse(result['published'])
+            self.assertIn('FAILED',result['error']);self.assertIn('firebase login --reauth',result['error'])
+            self.assertNotIn('NEVER_ECHO_SECRET',result['error'])
+            self.assertTrue(saved.wait(1));self.assertIsInstance(server.publication_error,RuntimeError)
+            self.assertEqual(len(local.approved_rows(self.directory,self.batch)),1)
+            self.assertEqual(self.store.uploads,[]);self.assertNotIn('publishedAt',self.batch)
+        finally:server.shutdown();server.server_close();thread.join()
 
 
 if __name__=='__main__': unittest.main()

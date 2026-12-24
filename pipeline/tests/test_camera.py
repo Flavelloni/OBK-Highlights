@@ -5,11 +5,43 @@ import tempfile
 from pathlib import Path
 import json
 from unittest.mock import patch, MagicMock
-from pipeline.camera import stable_table, calibrate
+from pipeline.camera import stable_table, calibrate, refine_cushion_seams
 from pipeline.tracker import load_extractor
 
 
 class CameraTests(unittest.TestCase):
+    def test_persistent_inner_seam_refines_blue_cushion_not_outer_colour_edge(self):
+        frame=np.full((200,200,3),30,np.uint8)
+        cv2.rectangle(frame,(40,40),(160,160),(220,220,220),-1)
+        cv2.line(frame,(40,50),(160,50),(60,60,60),1)
+        q=np.array([[.2,.2],[.8,.2],[.8,.8],[.2,.8]])
+        refined,insets=refine_cushion_seams(q,[frame]*14)
+        self.assertEqual(insets,[10,0,0,0])
+        self.assertAlmostEqual(refined[0,1],.25)
+
+    def test_transient_dark_occlusion_does_not_move_cushion(self):
+        plain=np.full((200,200,3),220,np.uint8)
+        covered=plain.copy();cv2.line(covered,(40,50),(160,50),(60,60,60),1)
+        q=np.array([[.2,.2],[.8,.2],[.8,.8],[.2,.8]])
+        refined,insets=refine_cushion_seams(q,[covered]*3+[plain]*11)
+        np.testing.assert_allclose(refined,q)
+        self.assertEqual(insets,[0,0,0,0])
+
+    def test_saturated_cloth_retry_excludes_muted_blue_surroundings(self):
+        hsv=np.full((450,500,3),[0,0,30],np.uint8)
+        quad=np.array([[180,70],[310,70],[370,360],[110,360]],np.int32)
+        surroundings=np.zeros((450,500),np.uint8)
+        cv2.fillConvexPoly(surroundings,np.array([[180,70],[310,70],[420,200],[370,360],[110,360]],np.int32),255)
+        hsv[surroundings>0]=[100,75,90]
+        mask=np.zeros((450,500),np.uint8);cv2.fillConvexPoly(mask,quad,255)
+        hsv[mask>0]=[100,180,220]
+        frame=cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR)
+        cap=MagicMock();cap.read.return_value=(True,frame)
+        with tempfile.TemporaryDirectory() as tmp,patch('pipeline.camera.cv2.VideoCapture',return_value=cap):
+            corners=calibrate(Path('source.mp4'),600,Path(tmp))
+            self.assertEqual(json.loads((Path(tmp)/'calibration.json').read_text())['saturationThreshold'],90)
+            np.testing.assert_allclose(corners,quad/[500,450],atol=.02)
+
     def masks(self):
         quad=np.array([[180,70],[310,70],[370,360],[110,360]],np.int32)
         masks=[]

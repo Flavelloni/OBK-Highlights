@@ -22,30 +22,36 @@ def reliable_track(track, movement, pot_time):
     return displacement > .07 and np.sum(lengths) < max(.5, displacement * 2.7)
 
 
-def away_from_pockets(pot, minimum):
+def passes_pocket_gate(pot, minimum):
+    """Banks are exempt from proximity, but still need a valid table position."""
     initial = pot.get('objectInitial')
     if initial is None: return False
     point = np.asarray(initial, float)
     return (point.shape == (2,) and np.isfinite(point).all()
             and -.05 <= point[0] <= 1.05 and -.05 <= point[1] <= 2.05
-            and float(np.min(np.linalg.norm(tracker.POCKETS - point, axis=1))) >= minimum)
+            and ('bank' in pot.get('tags', [])
+                 or float(np.min(np.linalg.norm(tracker.POCKETS - point, axis=1))) >= minimum))
 
 
 def review_highlights(result, max_count=5, min_object_pocket_distance=.30):
     """Plausible candidates, NOT permission to publish without human review.
 
     Missing cue contact or imperfect visibility is shown as a warning. Keep
-    pocket proximity, pot evidence and break/scatter exclusions mandatory.
+    pocket proximity (except banks), pot evidence and break/scatter exclusions mandatory.
     """
     if not result.get('accepted') or result.get('clearFraction', 0) < .60: return []
     by_id = {t['id']: t for t in result.get('tracks', [])}
     selected = []
     for pot in result.get('pots', []):
-        if not pot.get('tags') or not away_from_pockets(pot, min_object_pocket_distance): continue
+        if not pot.get('tags') or not passes_pocket_gate(pot, min_object_pocket_distance): continue
         obj = by_id.get(pot['trackId'])
         if obj is None or len(obj['samples']) < 8 or obj['white'] > .65: continue
         if result['end'] - pot['time'] < .3: continue
         warnings = []
+        if pot.get('potInferred'):
+            warnings.append('Pocket entry inferred from a short approach and disappearance; verify the successful pot')
+        if any(e.get('inferred') for e in pot.get('banks',[])+pot.get('kicks',[])):
+            warnings.append('Cushion contact falls between sampled frames; verify the bank/kick')
         if result['clearFraction'] < .88: warnings.append('Partial table visibility; check the pot and crop')
         if not reliable_track(obj, pot['objectStart'], pot['time']):
             warnings.append('Object tracking uncertain; verify it is the same ball throughout')
@@ -70,8 +76,10 @@ def automatic_highlights(result, max_count=5, min_object_pocket_distance=.30):
     selected = []
     for pot in result.get('pots', []):
         # Rectified coordinates are table-width units (table is 1 x 2).
-        # Check EVERY pocket, even for bank/kick shots or long cue approaches.
-        if not away_from_pockets(pot, min_object_pocket_distance): continue
+        # Check every pocket for direct pots/kicks. A bank can be worthwhile
+        # even when the object ball starts near a pocket; its other gates remain.
+        if not passes_pocket_gate(pot, min_object_pocket_distance): continue
+        if pot.get('potInferred') or any(e.get('inferred') for e in pot.get('banks',[])+pot.get('kicks',[])): continue
         if not pot['tags'] or pot.get('cueTrackId') is None or pot.get('contactInferred'): continue
         if pot.get('contactSeparation', 9) > .09: continue
         obj, cue = by_id.get(pot['trackId']), by_id.get(pot['cueTrackId'])

@@ -2,9 +2,46 @@
 from datetime import datetime, timezone
 import json
 import os
+import re
 from urllib.parse import quote
 
 PREFIXES = ('clips/', 'posters/', 'players/')
+
+
+def same_shot(a, b):
+    if a['id'] == b['id']: return True
+    if a.get('videoId') != b.get('videoId') or not a.get('videoId'): return False
+    def event(row):
+        if row.get('eventSeconds') is not None: return float(row['eventSeconds'])
+        match = re.fullmatch(re.escape(row['videoId']) + r'-(\d+)', row['id'])
+        return int(match[1])/1000 if match else None
+    ta, tb = event(a), event(b)
+    if ta is None or tb is None or abs(ta-tb)>2: return False
+    sa, sb = a.get('startSeconds'), b.get('startSeconds')
+    da, db = a.get('duration', 0), b.get('duration', 0)
+    if sa is None or sb is None or min(da,db)<=0: return False
+    return max(0, min(sa+da,sb+db)-max(sa,sb)) >= min(da,db)*.65
+
+
+def merge_highlights(old, incoming):
+    """Merge reruns without duplicating the same event at shifted timestamps."""
+    merged, replaced = list(old), []
+    for row in incoming:
+        matches = [h for h in merged if same_shot(h, row)]
+        # Keep explicitly verified examples over later heuristic detections.
+        if any(h.get('verification') == 'user-confirmed-bank' for h in matches) and row.get('verification') != 'user-confirmed-bank':
+            replaced.append(row)
+            continue
+        replaced.extend(matches)
+        merged = [h for h in merged if h not in matches] + [row]
+    return merged, replaced
+
+
+def publishable_rows(old, incoming):
+    """Protect confirmed media bytes as well as their feed metadata."""
+    protected = [h for h in old if h.get('verification') == 'user-confirmed-bank']
+    return [h for h in incoming if h.get('verification') == 'user-confirmed-bank'
+            or not any(same_shot(h, previous) for previous in protected)]
 
 
 def retain(highlights, max_count, max_bytes, max_age_days=60, now=None):
@@ -63,7 +100,9 @@ class CloudStore:
 
     def publish(self, rows, ledger, config):
         old = self.read('feed.json', default={'highlights': []})
-        kept, removed = retain(old['highlights'] + rows, config['maxHighlights'], config['maxMediaBytes'], config['maxAgeDays'])
+        merged, replaced = merge_highlights(old['highlights'], rows)
+        kept, removed = retain(merged, config['maxHighlights'], config['maxMediaBytes'], config['maxAgeDays'])
+        removed.extend(replaced)
         now = datetime.now(timezone.utc).isoformat()
         self.write('feed.json', dict(schemaVersion=1, updatedAt=now, musicUrl=config.get('musicUrl'),
             highlights=kept, retention=dict(maxHighlights=config['maxHighlights'], maxBytes=config['maxMediaBytes'])))

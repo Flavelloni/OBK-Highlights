@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-24",
+  "purpose": "Source references and baseline findings for supplied bank examples; not a publication feed or executable regression suite.",
+  "verification": "User-labelled banks, followed by assistant inspection of local video frames through cushion rebound and subsequent pocket entry. No audio inspected; no claim about every foul rule.",
+  "timingNote": "User timestamps are approximate setup times. Local diagnostic clips contain the later execution. Download-section timestamps can differ slightly at keyframe boundaries.",
+  "examples": [
+    {
+      "videoId": "IOS_N2vXEhU",
+      "matchUrl": "https://stream.sportblox.net/turneringer/93595447/match/94570885",
+      "match": "Pal Daud Fillipsveen vs Ibra Alkhader",
+      "userTimestamp": "22:53",
+      "clipOffsetSeconds": 1365,
+      "localClip": "IOS_N2vXEhU-001365.mp4",
+      "role": "development",
+      "label": "bank",
+      "observedPath": "Black object ball starts by the left long cushion, rebounds across the table and enters the right side pocket. Clip-local execution around 13.4-15.5 seconds.",
+      "baseline": "Automatic camera calibration succeeds; tracker returns no highlight.",
+      "diagnosis": "The short sampled incoming object path fails the minimum approach requirement. The final pocket approach requires about 0.22 seconds of extrapolation, exceeding the 0.18-second review bound. Neither threshold has been relaxed.",
+      "baselineReport": "IOS_N2vXEhU-001365-baseline.json"
+    },
+    {
+      "videoId": "vUoPkyDvS9c",
+      "matchUrl": "https://stream.sportblox.net/turneringer/93452986/match/94455496",
+      "match": "Umar Hayat Ali vs Kim Rui",
+      "userTimestamp": "15:22",
+      "clipOffsetSeconds": 914,
+      "localClip": "vUoPkyDvS9c-914.mp4",
+      "role": "development",
+      "label": "bank",
+      "observedPath": "Orange/brown object ball hits the left long cushion and crosses into the right side pocket. Clip-local execution around 11.9-14.6 seconds.",
+      "baseline": "Automatic camera calibration fails. With explicitly manually marked foreground-table corners, existing tracking already proposes the bank for review.",
+      "calibrationScope": "Manual corners isolate tracking only; this is not a successful end-to-end automatic detection.",
+      "baselineReport": "vUoPkyDvS9c-914-baseline.json"
+    },
+    {
+      "videoId": "vUoPkyDvS9c",
+      "matchUrl": "https://stream.sportblox.net/turneringer/93452986/match/94455496",
+      "match": "Umar Hayat Ali vs Kim Rui",
+      "userTimestamp": "22:35",
+      "clipOffsetSeconds": 1347,
+      "localClip": "vUoPkyDvS9c-1347.mp4",
+      "role": "development",
+      "label": "bank",
+      "observedPath": "Yellow object ball starts against the far short cushion, rebounds down-table and enters the near-right corner, disturbing the nearby black ball. Clip-local execution around 12-15.2 seconds.",
+      "baseline": "With manually marked foreground-table corners, classified only as long-pot, not bank. Identity continuity also carries a warning.",
+      "calibrationScope": "Manual corners isolate tracking only; automatic calibration has not been established for this camera.",
+      "baselineReport": "vUoPkyDvS9c-1347-baseline.json"
+    },
+    {
+      "videoId": "vUoPkyDvS9c",
+      "matchUrl": "https://stream.sportblox.net/turneringer/93452986/match/94455496",
+      "match": "Umar Hayat Ali vs Kim Rui",
+      "userTimestamp": "31:35",
+      "clipOffsetSeconds": 1887,
+      "localClip": "vUoPkyDvS9c-1887.mp4",
+      "role": "held-out",
+      "label": "bank",
+      "observedPath": "Black object ball rebounds off the near short cushion and travels up-table into the far-left corner. Clip-local execution around 10.5-13.5 seconds.",
+      "baseline": "With manually marked foreground-table corners, tracker returns no highlight.",
+      "calibrationScope": "Manual corners isolate tracking only; automatic calibration has not been established for this camera.",
+      "baselineReport": "vUoPkyDvS9c-1887-baseline.json",
+      "testPolicy": "Baseline inspected, but reserve this example from parameter tuning. Retain camera limitations when reporting any later result."
+    }
+  ],
+  "localReportsDirectory": ".work/bank-kick-investigation",
+  "latestEvaluation": {
+    "pipelineVersion": "6",
+    "automaticCalibrationAndBankReviewSucceeded": ["IOS_N2vXEhU at 22:53", "vUoPkyDvS9c at 15:22"],
+    "remainingMisses": ["vUoPkyDvS9c at 22:35", "vUoPkyDvS9c at 31:35"],
+    "heldOutResult": "31:35 fails short-sample automatic calibration; same-recording calibration reuse still leaves a tracking miss. Not used to tune parameters.",
+    "negativeControls": "All three corrections in reviewer-labels.json no longer receive bank labels. The actual kick's cue identity remains uncertain; no claim of successful kick detection.",
+    "publication": "All four explicitly user-confirmed banks published through pipeline.curated, independently of automatic detection."
+  },
+  "nextChecks": [
+    "Repair camera isolation without silently substituting manual corners in automatic mode.",
+    "Investigate banks beginning with very short or unobserved approach to the cushion; do not simply label every departure from a rail as a bank.",
+    "Test against all three user corrections in reviewer-labels.json before claiming an improvement.",
+    "Keep inference warnings and automatic-publication rejection intact."
+  ]
+}

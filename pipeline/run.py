@@ -119,6 +119,17 @@ def export_clip(source, result, pot, corners, directory, identity):
     return video, poster, start, end
 
 
+def choose_proposals(proposals, cfg, for_review=False):
+    """Review all qualifying shots; cap only unattended automatic selection."""
+    limit = None if for_review else cfg['maxHighlightsPerMatch']
+    chosen, times = [], []
+    for result, pot in sorted(proposals, key=lambda p: p[1]['score'], reverse=True):
+        if any(abs(pot['time'] - t) < 8 for t in times): continue
+        chosen.append((result, pot)); times.append(pot['time'])
+        if limit is not None and len(chosen) >= limit: break
+    return chosen
+
+
 def analyze_match(store, match, directory, cfg, local_source=None, local_report=None, local_corners=None, for_review=False):
     from pipeline import camera, tracker
     from pipeline.selection import automatic_highlights, review_highlights
@@ -138,7 +149,7 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
     if not report['shots']:
         raise ValueError('No shots detected: analysis/calibration needs retry; recording will NOT be marked completed')
     settings = dict(source=source, toolsRoot=ROOT / 'pipeline/vendor', tableCorners=corners,
-                    analysisWidth=960, sampleFps=30, maxClipSeconds=25)
+                    analysisWidth=960, sampleFps=30, maxClipSeconds=25, forReview=for_review)
     proposals, diagnostics = [], []
     for i, shot in enumerate(report['shots']):
         result = tracker.analyze_shot(settings, extractor, shot)
@@ -152,11 +163,7 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
         selectionMode='review' if for_review else 'automatic',
         results=[{k:v for k,v in r.items() if k!='tracks'} for r in diagnostics]))
     # At most one highlight per shot, with a gap to avoid overlapping same-shot pots.
-    chosen, times = [], []
-    for result, pot in sorted(proposals, key=lambda p: p[1]['score'], reverse=True):
-        if any(abs(pot['time'] - t) < 8 for t in times): continue
-        chosen.append((result, pot)); times.append(pot['time'])
-        if len(chosen) == cfg['maxHighlightsPerMatch']: break
+    chosen = choose_proposals(proposals, cfg, for_review=for_review)
     players, image_objects = [], []
     if chosen:
         for player in match['players']:

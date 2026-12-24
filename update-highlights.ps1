@@ -24,6 +24,9 @@ try {
     if ($SkipReview) { $pipelineArgs += '--skip-review' }
     & $pythonExe @pipelineArgs
     if ($LASTEXITCODE -ne 0) {
-        throw 'FAILED: the command did not finish successfully. Processing stops on the first failed recording. Read the detailed error and progress counts above; staged work is preserved for -Action resume.'
+        if ($Action -eq 'publish') {
+            throw 'PUBLICATION FAILED: do not assume the highlights are live. Your saved selection is preserved. Read the error above, resolve it, then retry the same -Action publish command. No re-analysis is needed.'
+        }
+        throw 'FAILED: the command did not finish successfully. Do not assume anything was published. Read the detailed error above; staged work is preserved. Resume processing with -Action resume, or retry a saved selection with -Action publish.'
     }
 } finally { Pop-Location }

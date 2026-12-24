@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 VERSION = 4
-RULES_VERSION = 6
+RULES_VERSION = 8
 POCKETS = np.array([[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2]], float)
 
 
@@ -139,11 +139,17 @@ def match_tracks(tracks, detections, t):
         if gap > .42:
             continue
         prediction = track.predict(t)
+        # Hue histograms put black and white in the same neutral bin. Keep the
+        # initial brightness identity, especially while balls cross at impact.
+        initial_white = float(np.median(track.whites[:8]))
         for j, detection in enumerate(detections):
+            white = detection['white']
+            if (initial_white > .70 and white < .25) or (initial_white < .25 and white > .75):
+                continue
             d = distance(prediction, detection["point"])
             colour = float(np.sum(np.abs(track.colour-detection["colour"]))) / 2
             if d < .12+min(.36,gap*5) and colour < .80:
-                pairs.append((d+colour*.055+gap*.02, i, j))
+                pairs.append((d+colour*.055+abs(initial_white-white)*.10+gap*.02, i, j))
     used_tracks, used_detections = set(), set()
     for _, i, j in sorted(pairs):
         if i in used_tracks or j in used_detections:
@@ -170,7 +176,7 @@ def movement_start(track):
     return None
 
 
-def cushion_events(samples):
+def cushion_events(samples, allow_inferred=False):
     """Observed approach/reversal/departure, not just a reflected aiming line."""
     events = []
     p = np.asarray(samples,float)
@@ -179,29 +185,61 @@ def cushion_events(samples):
         if after[0]-before[0] > .36:
             continue
         incoming,outgoing = middle[1:]-before[1:],after[1:]-middle[1:]
-        if min(np.linalg.norm(incoming),np.linalg.norm(outgoing)) < .025:
+        if np.linalg.norm(incoming) < (.01 if allow_inferred else .025) or np.linalg.norm(outgoing) < .025:
             continue
         x,y = middle[1:]
         wall = None
-        if min(abs(x),abs(1-x)) < .055 and incoming[0]*outgoing[0] < 0:
+        limit = .11 if allow_inferred else .055
+        if min(abs(x),abs(1-x)) < limit and incoming[0]*outgoing[0] < 0:
             wall = "left" if x < .5 else "right"
-        elif min(abs(y),abs(2-y)) < .055 and incoming[1]*outgoing[1] < 0:
+        elif min(abs(y),abs(2-y)) < limit and incoming[1]*outgoing[1] < 0:
             wall = "far" if y < 1 else "near"
         if wall and angle(incoming,outgoing)>35 and min(distance([x,y],q) for q in POCKETS)>.11:
             if not events or middle[0]-events[-1]["time"]>.3:
-                events.append(dict(time=float(middle[0]),wall=wall,point=[float(x),float(y)]))
+                rail_distance = min(abs(x),abs(1-x)) if wall in ('left','right') else min(abs(y),abs(2-y))
+                events.append(dict(time=float(middle[0]),wall=wall,point=[float(x),float(y)],
+                    inferred=bool(rail_distance >= .055 or np.linalg.norm(incoming) < .025)))
     return events
 
 
-def pot_evidence(track, end, tracks):
+def projected_pocket_entry(samples, pocket, end):
+    """Bounded review-only hypothesis when a moving ball vanishes at a jaw.
+
+    Fit several distinct observations, not duplicate encoded frames. Reject
+    sideways/curved paths and long extrapolations. This is not proof of a pot.
+    """
+    last = samples[-1]
+    if end-last[0] < .6 or distance(last[1:],pocket) > .18: return None
+    recent = samples[samples[:,0] >= last[0]-.28]
+    if len(recent) < 4: return None
+    unique = recent[np.r_[True,np.linalg.norm(np.diff(recent[:,1:],axis=0),axis=1)>.002]]
+    if len(unique) < 4 or np.max(np.diff(unique[:,0])) > .14: return None
+    times=unique[:,0]-last[0]
+    design=np.column_stack([times,np.ones(len(times))])
+    velocity,intercept=np.linalg.lstsq(design,unique[:,1:],rcond=None)[0]
+    speed=float(np.linalg.norm(velocity))
+    if not .15<speed<6: return None
+    residual=float(np.max(np.linalg.norm(design@np.array([velocity,intercept])-unique[:,1:],axis=1)))
+    if residual>.02: return None
+    dt=float(np.dot(pocket-last[1:],velocity)/(speed*speed))
+    miss=distance(last[1:]+velocity*dt,pocket)
+    # Half a corner-pocket mouth, in table-width units; still review-only.
+    if not 0<dt<=.30 or speed*dt>.15 or miss>.045: return None
+    return dict(predictedPocketTime=float(last[0]+dt),projectionMiss=round(miss,4))
+
+
+def pot_evidence(track, end, tracks, allow_inferred=False):
     p = np.asarray(track.samples)
     if len(p)<8 or p[-1,0]>end-.3 or movement_start(track) is None:
         return None
     last = p[-1,1:]
     pocket_index = int(np.argmin(np.linalg.norm(POCKETS-last,axis=1)))
     pocket = POCKETS[pocket_index]
+    inference = None
     if distance(last,pocket)>.105:
-        return None
+        if not allow_inferred: return None
+        inference = projected_pocket_entry(p,pocket,end)
+        if inference is None: return None
     recent = p[p[:,0]>=p[-1,0]-.25]
     if len(recent)<3 or distance(recent[0,1:],pocket)-distance(last,pocket)<.035:
         return None
@@ -217,10 +255,11 @@ def pot_evidence(track, end, tracks):
         if len(continued) and np.min(np.linalg.norm(continued[:,1:]-last,axis=1))<.09:
             if float(np.sum(np.abs(track.colour-other.colour)))/2<.45:
                 return None
-    return dict(pocket=pocket.tolist(),pocketIndex=pocket_index,time=float(p[-1,0]),lastDistance=distance(last,pocket))
+    return dict(pocket=pocket.tolist(),pocketIndex=pocket_index,time=float(p[-1,0]),lastDistance=distance(last,pocket),
+        potInferred=inference is not None,**(inference or {}))
 
 
-def object_only_candidate(tracks,start,end):
+def object_only_candidate(tracks,start,end,for_review=False):
     """A visibly long object-ball pot/bank does not require guessing an unseen
     cue position. Never use this fallback to claim a kick or a cut angle."""
     pots=[]
@@ -228,12 +267,15 @@ def object_only_candidate(tracks,start,end):
         if len(tr.samples)<8 or tr.samples[0][0]>start+.6 or np.median(tr.whites[:8])>.60:
             continue
         begun=movement_start(tr)
-        pot=pot_evidence(tr,end,tracks)
+        pot=pot_evidence(tr,end,tracks,allow_inferred=for_review)
         if begun is None or pot is None: continue
         initial=np.median(np.asarray(tr.samples)[:5,1:],axis=0)
         length=distance(initial,pot['pocket'])
-        banks=[e for e in cushion_events(tr.samples) if begun<e['time']<pot['time']]
-        tags=(['bank'] if banks else [])+(['long-pot'] if length>=.95 else [])
+        # Without cue/object identity we cannot distinguish a cue-ball kick
+        # from an object-ball bank reliably. Keep a generic long-path proposal,
+        # but do not turn a guessed identity into a bank label/proximity waiver.
+        banks=[]
+        tags=['long-pot'] if length>=.95 else []
         if not tags: continue
         pots.append(dict(trackId=tr.id,cueTrackId=None,**pot,objectStart=begun,cueStart=None,
                          cueDistance=None,objectDistance=round(length,3),cutAngle=None,
@@ -244,7 +286,7 @@ def object_only_candidate(tracks,start,end):
     return dict(accepted=bool(pots),reason='Object path candidate; cue track incomplete' if pots else 'No verifiable long object-ball path',pots=pots)
 
 
-def classify(tracks, start, end):
+def classify(tracks, start, end, for_review=False):
     scatter=sum(1 for tr in tracks if len(tr.samples)>=8 and tr.samples[0][0]<start+.3
                 and movement_start(tr) is not None and movement_start(tr)<start+.4)
     if scatter>=8:
@@ -253,14 +295,14 @@ def classify(tracks, start, end):
     moving = [(tr,t) for tr,t in moving if t is not None and tr.samples[0][0]<start+.6]
     cue_candidates = [(tr,t) for tr,t in moving if np.median(tr.whites[:8])>.65]
     if not cue_candidates:
-        return object_only_candidate(tracks,start,end)
+        return object_only_candidate(tracks,start,end,for_review=for_review)
     cue,cue_start = min(cue_candidates,key=lambda pair:pair[1])
     cp = np.asarray(cue.samples)
     pots = []
     for tr,object_start in moving:
         if tr.id==cue.id:
             continue
-        pot = pot_evidence(tr,end,tracks)
+        pot = pot_evidence(tr,end,tracks,allow_inferred=for_review)
         if not pot:
             continue
         initial = np.median(np.asarray(tr.samples)[:5,1:],axis=0)
@@ -291,8 +333,15 @@ def classify(tracks, start, end):
         cue_initial = np.median(cp[:5,1:],axis=0)
         contact_samples = near[np.linalg.norm(near[:,1:]-initial,axis=1)<.10] if len(near) else []
         contact = float(contact_samples[0,0]) if len(contact_samples) else object_start
-        banks = [e for e in cushion_events(tr.samples) if contact<e["time"]<pot["time"]]
-        kicks = [e for e in cushion_events(cue.samples) if cue_start<e["time"]<contact-.07]
+        banks = []
+        path = np.asarray(tr.samples)
+        for event in cushion_events(tr.samples,allow_inferred=for_review):
+            if not contact-(.04 if for_review else 0)<event['time']<pot['time']: continue
+            departure = path[(path[:,0]>event['time']) & (path[:,0]<=pot['time'])]
+            # Tiny jaw jitter on a direct tap-in is not a worthwhile bank path.
+            if len(departure) and np.max(np.linalg.norm(departure[:,1:]-event['point'],axis=1))>=.25:
+                banks.append(event)
+        kicks = [e for e in cushion_events(cue.samples,allow_inferred=for_review) if cue_start<e["time"]<contact-.07]
         cue_distance,object_distance = distance(cue_initial,initial),distance(initial,pot["pocket"])
         cut = angle(initial-cue_initial,np.asarray(pot["pocket"])-initial)
         tags = []
@@ -307,9 +356,9 @@ def classify(tracks, start, end):
                          contactTime=contact,contactInferred=inferred_contact,contactSeparation=round(separation,3),banks=banks,kicks=kicks,tags=tags,score=round(score,2)))
     pots.sort(key=lambda pot:pot["score"],reverse=True)
     if not pots:
-        return object_only_candidate(tracks,start,end)
+        return object_only_candidate(tracks,start,end,for_review=for_review)
     if not pots[0]['tags']:
-        fallback=object_only_candidate(tracks,start,end)
+        fallback=object_only_candidate(tracks,start,end,for_review=for_review)
         if fallback['accepted']: return fallback
     return dict(accepted=bool(pots[0]["tags"]),reason="Highlight candidate" if pots[0]["tags"] else "Successful pot below highlight thresholds",pots=pots)
 
@@ -349,7 +398,7 @@ def analyze_shot(config, extractor, item):
         count+=1
         ok,frame = cap.read()
     cap.release()
-    result = classify(tracks,item["motion_start_seconds"],end)
+    result = classify(tracks,item["motion_start_seconds"],end,for_review=config.get('forReview',False))
     result.update(folder=item["folder"],start=start,end=end,motionStart=item["motion_start_seconds"],motionEnd=item["motion_end_seconds"],
                   clearFraction=round(float(np.median(clear)),3),
                   tracks=[dict(id=t.id,samples=t.samples,white=round(float(np.median(t.whites[:8])),3),colour=t.colour.tolist()) for t in tracks if len(t.samples)>=5])

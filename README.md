@@ -23,7 +23,10 @@ shots, and stages candidate clips **locally**. It then opens a browser review:
 
 1. Play each candidate clip.
 2. Tick the highlights you want to keep. Nothing is selected by default.
-3. Click **Save selection**. The terminal continues with upload/publication.
+3. Click **Save selection**. Keep the tab open while the selected clips upload.
+   The page confirms **Published successfully** only after publication finishes.
+   If it fails, a red **Not published** warning preserves your selection and
+   explains how to retry; saving alone does not mean the clips are live.
 
 Only approved clips, posters and associated player photos are uploaded. The
 feed is updated before old media is removed. Reload the website to see the
@@ -136,7 +139,8 @@ continue through the rest of a blocked batch, upload clips or report success.
 Resolve the reported issue, then use `-Action resume -Batch ...`: it retries
 only failed/unprocessed recordings and keeps previously completed local work.
 
-`review` saves your selection without publishing; `publish` requires that saved
+`review` saves your selection without publishing and explicitly says **Saved
+locally**; `publish` requires that saved
 selection unless you explicitly pass `-SkipReview`. Already published batches
 are not republished. Finish/publish a pending batch before starting another.
 Interrupted/unprocessed recordings remain eligible on a subsequent update.
@@ -188,20 +192,60 @@ Uncertain contact/tracking is excluded from automatic publication and flagged
 for manual review instead. Banks require an object-ball cushion before a pot;
 kicks require a cue-ball cushion before object contact followed by a pot.
 
+Manual review can also propose fast banks missed between sampled frames: an
+observed near-rail reversal and a short, consistent approach into a pocket can
+provide a hypothesis. Such clips carry explicit cushion/pot uncertainty warnings
+and are never eligible for automatic publication. Real numeric regression
+fixtures include confirmed banks and user-corrected false banks; this is not a
+measured detection rate across all matches. Brightness separates cue and black
+ball identities, not just their otherwise-similar neutral hue histograms.
+Object-only tracks no longer receive bank labels when cue/object identity is
+unknown. Small jaw jitter without a substantial departure is not a bank highlight.
+
+Table calibration retries a saturated-cloth mask when muted blue surroundings
+contaminate the outline. A persistent inner cushion seam can refine the colour
+boundary; transient player shadows cannot. Camera/boundary checks still apply.
+The supplied short-cushion banks remain missed automatically in current tests;
+the held-out example also fails calibration on its obstructed short sample.
+Known examples can be published explicitly without pretending the detector found them.
+
+### Explicitly confirmed examples
+
+`pipeline/curated-banks.json` is an edit list for the four user-confirmed banks.
+It contains source references/times, not videos or credentials. To stage from
+the existing ignored local example clips:
+
+```powershell
+.\.venv\Scripts\python.exe -m pipeline.curated --manifest pipeline/curated-banks.json --sources .work/bank-kick-investigation --output .work/curated-banks
+```
+
+Inspect the cropped MP4 files under the output's `media/clips` directory. Only
+append `--publish` when those specific examples have been approved. This path
+uploads only the confirmed examples, records their verification explicitly and
+does **not** mark their whole source matches processed. It does not approve
+other review candidates. No frontend rebuild is needed: reload the live feed.
+
+Rerun publication deduplicates the same source event even if its detected pot
+timestamp shifts by up to two seconds, provided the clips substantially overlap.
+Explicitly confirmed examples take precedence over later heuristic detections.
+
 Cloth colour is learned from multiple later frames, rejecting corrupt all-green
 startup frames. A recording with **zero detected shots is an analysis failure**,
 not a completed recording without highlights. Recordings with detected shots
 but no qualifying candidates can still legitimately complete with zero clips.
 
-**An object ball starting near any pocket is excluded**, even with a long cue
-approach or bank/kick tag. `minObjectPocketDistance: 0.30` means 30% of the
+**An object ball starting near any pocket is excluded, except for bank shots**.
+Long cue approaches and kicks alone do not bypass this rule. Banks retain all
+other tracking, pot, scratch and review safeguards. `minObjectPocketDistance: 0.30` means 30% of the
 table's width, measured on rectified coordinates (table dimensions 1 x 2).
 Change it in `pipeline/config.json` if review suggests a different threshold.
 Two existing archive examples were removed to follow this rule; three remain.
 Classifier scores are rankings, not calibrated accuracy percentages.
 
 Defaults: three recent completed tournaments within 30 days, 720p downloads,
-five highlights per match, and **200 highlights / 2 GiB** retained media.
+all qualifying non-overlapping shots for manual review, and **200 highlights /
+2 GiB** retained media. Only unattended automatic selection is capped at five
+highlights per match (`maxHighlightsPerMatch`).
 Newest match dates take priority. `maxAgeDays: 0` disables age expiration.
 The storage cap is not a bandwidth or billing cap. It covers this app's clips,
 posters and conservatively counted profile photos, not all shared-project usage.

@@ -1,4 +1,4 @@
-"""Loopback-only, token-protected review. No cloud operations in this module."""
+"""Loopback-only review with explicit, caller-controlled publication feedback."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -21,15 +21,16 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 24px;background:#c5
 #status{margin:0;max-width:50vw;font-size:14px}article:has(input:checked){border-color:#c5e79188}
 </style><h1>Keep the great shots.</h1>
 <p>Watch each candidate and tick only the highlights you want to publish. Nothing is selected by default.
-Check the successful pot, tracking, crop and shot type. Saving returns control to your terminal;
-an update then uploads only your selected clips. You can save an empty selection to reject everything.</p>
+Check the successful pot, tracking, crop and shot type. On an update, saving uploads your selected
+clips: keep this page open until it confirms publication or shows an error.
+You can save an empty selection to reject everything.</p>
 <p id="batch-status"></p><main id="list"></main><div class="bar"><p id="status">Loading local clips...</p><button id="save" disabled>Save selection</button></div>
 <script>
-let token, rows=[];
+let token, rows=[], willPublish=false;
 function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e}
 function count(){document.querySelector('#status').textContent=document.querySelectorAll('input:checked').length+' / '+rows.length+' selected'}
 fetch('/data').then(r=>r.json()).then(data=>{
- token=data.token;rows=data.rows;
+ token=data.token;rows=data.rows;willPublish=data.willPublish;
  const p=data.progress;
  const summary=document.querySelector('#batch-status');
  summary.textContent=p.completed+' / '+p.total+' recordings completed; '+p.failed+' failed; '+p.notAttempted+' not attempted.';
@@ -48,18 +49,28 @@ fetch('/data').then(r=>r.json()).then(data=>{
 }).catch(()=>document.querySelector('#status').textContent='Could not load this batch. Check the terminal.');
 document.querySelector('#save').onclick=async()=>{
  const button=document.querySelector('#save');button.disabled=true;
+ const status=document.querySelector('#status');status.style.color='';
+ status.textContent=willPublish?'Saving selection and publishing? Keep this tab open.':'Saving selection locally?';
+ button.textContent=willPublish?'Publishing?':'Saving?';
  try{
   const response=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,approved:[...document.querySelectorAll('input:checked')].map(e=>e.value)})});
-  if(!response.ok)throw Error();button.textContent='Saved';document.querySelector('#status').textContent='Selection saved. Check your terminal; this tab can be closed.';
- }catch{button.disabled=false;document.querySelector('#status').textContent='Save failed. Please try again.'}
+  const result=await response.json();
+  if(result.saved&&!response.ok){button.textContent='Not published';status.style.color='#ffb4ab';status.setAttribute('role','alert');status.textContent=result.error;return}
+  if(!response.ok)throw Error();
+  button.textContent=result.published?'Published':'Saved locally';
+  status.style.color=result.published?'#c5e791':'#e6c68c';
+  status.textContent=result.published?'Published successfully: '+result.approvedCount+' selected highlights. Reload the website.':
+    'Selection saved locally only. Nothing uploaded. Run the publish command when ready.';
+ }catch{button.textContent='Check publication';status.style.color='#ffb4ab';status.setAttribute('role','alert');status.textContent='Connection lost. Publication is NOT confirmed. Check the terminal or batch receipt before retrying; your selection may already be saved.'}
 };
 </script></html>"""
 
 
-def create_server(directory, batch):
+def create_server(directory, batch, publisher=None):
     rows = candidate_rows(batch)
     token = secrets.token_urlsafe(32)
     saved = threading.Event()
+    submission = threading.Lock()
     approved = []
     if (directory / 'review.json').exists():
         previous = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
@@ -72,15 +83,15 @@ def create_server(directory, batch):
             host = f'127.0.0.1:{self.server.server_port}'
             return self.headers.get('Host') == host and self.headers.get('Origin', f'http://{host}') == f'http://{host}'
 
-        def reply(self, data, content_type='application/json'):
-            self.send_response(200); self.send_header('Content-Type', content_type)
+        def reply(self, data, content_type='application/json', status=200):
+            self.send_response(status); self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff'); self.end_headers(); self.wfile.write(data)
 
         def do_GET(self):
             if not self.allowed(): self.send_error(403); return
             if self.path == '/': self.reply(PAGE.encode(), 'text/html; charset=utf-8'); return
-            if self.path == '/data': self.reply(json.dumps(dict(rows=rows, token=token, approved=approved, progress=batch_progress(batch))).encode()); return
+            if self.path == '/data': self.reply(json.dumps(dict(rows=rows, token=token, approved=approved, progress=batch_progress(batch), willPublish=publisher is not None)).encode()); return
             match = re.fullmatch(r'/(clip|poster)/(\d+)', self.path)
             if not match or int(match[2]) >= len(rows): self.send_error(404); return
             prefix = 'clips/' if match[1] == 'clip' else 'posters/'
@@ -118,16 +129,37 @@ def create_server(directory, batch):
                 data = json.loads(self.rfile.read(length))
                 if not secrets.compare_digest(str(data.get('token', '')), token): self.send_error(403); return
                 if not isinstance(data.get('approved'), list): raise ValueError('Invalid selection')
-                save_review(directory, batch, data['approved'])
             except (ValueError, TypeError): self.send_error(400); return
-            self.reply(b'{"saved":true}'); saved.set()
+            if not submission.acquire(blocking=False): self.send_error(409); return
+            try:
+                if saved.is_set(): self.send_error(409); return
+                try:
+                    save_review(directory, batch, data['approved'])
+                except (ValueError, TypeError): self.send_error(400); return
+                except OSError: self.send_error(500, 'Could not save selection locally'); return
+                try:
+                    if publisher is not None: publisher()
+                except Exception as error:
+                    self.server.publication_error = error
+                    login = ' Google/Firebase login is unavailable; run firebase login --reauth.' if 'Google login unavailable' in str(error) else ''
+                    message = ('Selection saved, but publication FAILED. Uploads may be partial; publication is not confirmed.'
+                               + login + ' See the terminal error, then retry with -Action publish -Batch "' + str(directory) + '". No re-analysis is needed.')
+                    self.reply(json.dumps(dict(saved=True, published=False, error=message)).encode(), status=502)
+                else:
+                    self.reply(json.dumps(dict(saved=True, published=publisher is not None, approvedCount=len(data['approved']))).encode())
+                finally:
+                    # Finish only after the publication result has been sent to
+                    # the browser, not immediately after saving the selection.
+                    saved.set()
+            finally: submission.release()
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.publication_error = None
     return server, saved
 
 
-def review_batch(directory, batch):
-    server, saved = create_server(directory, batch)
+def review_batch(directory, batch, publisher=None):
+    server, saved = create_server(directory, batch, publisher=publisher)
     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
     url = f'http://127.0.0.1:{server.server_port}/'
     print(f'Review: {url}\nSelect clips and Save selection. Ctrl+C keeps this batch for later.', flush=True)
@@ -135,3 +167,4 @@ def review_batch(directory, batch):
     try:
         while not saved.wait(.5): pass
     finally: server.shutdown(); server.server_close(); thread.join()
+    if server.publication_error is not None: raise server.publication_error

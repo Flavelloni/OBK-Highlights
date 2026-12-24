@@ -15,12 +15,22 @@ See the root README for commands, login and resume instructions.
   views. Cropping preserves the table and pockets rather than forcing portrait.
 - `vendor/extract_pool_shots.py`: standalone copy of the shotprediction segmenter.
 - `tracker.py`: POC trajectory tracking, cushion events and pot candidates.
+  Review mode permits bounded near-rail reversals and short pocket-entry
+  extrapolations, retaining explicit inferred-event flags. Strict mode does not.
+  Cue/black association uses initial brightness as well as hue. Object-only
+  tracks can propose long paths but cannot establish a bank versus a kick.
+  Review pocket extrapolation is bounded by time, distance and fit error;
+  a short approach is review-only, and a bank needs substantial rail departure.
 - `selection.py`: conservative contact, identity continuity and scratch gates;
-  rejects object balls starting within `minObjectPocketDistance` of ANY pocket.
+  rejects object balls starting within `minObjectPocketDistance` of ANY pocket,
+  except bank shots (including combinations with other tags).
   Distance is straight-line proximity, in rectified table-width units, not ball
   travel distance. Default .30. `automatic_highlights` retains strict gates;
   `review_highlights` allows plausible object-only pots and imperfect visibility
-  with explicit warnings. Both enforce pocket proximity and break exclusions.
+  with explicit warnings. Both exempt banks from pocket proximity only; valid
+  positions and all other pot, contact, identity, scratch and break gates remain.
+  Inferred pocket/cushion events are always rejected by automatic selection,
+  even if a review-mode analysis is passed to it accidentally.
 - `run.py`: shared downloader, analysis, crop/export and legacy per-worker stages.
 - `local.py`: sequential local batch orchestration, disk staging and publishing.
   Local commands retry failed hosted downloads immediately. Only complete video
@@ -39,10 +49,17 @@ See the root README for commands, login and resume instructions.
   Do not invoke the credential pipe helper directly in a terminal.
 - `review.py`: loopback-only browser review, on an ephemeral port. Video seeking
   uses byte ranges. Review saves a token-protected approval list bound to the
-  candidate IDs; it never writes to cloud storage. No clip selected by default.
+  candidate IDs. Standalone review saves locally; update/resume/reprocess invoke
+  publication after saving and report its actual success or failure in the page.
+  No clip is selected by default.
 - `storage.py`: uploads approved media, atomically updates the feed, writes
   processing state and only then removes old/abandoned media in owned prefixes.
   Count/byte retention is isolated from Shotprediction's resources.
+- `curated.py` / `curated-banks.json`: stage and explicitly publish user-confirmed
+  bank examples from existing local sections. Correct source offsets, match
+  metadata, crops and approval provenance are retained. Full-match processing
+  status is not changed. Same-recording camera calibration can be reused across
+  sections, but never transferred silently between different source recordings.
 - `music.py`: original opt-in instrumental; no commercial tracks or samples.
 
 `python -m pipeline.local review --batch .work/batches/NAME` saves only.
@@ -56,7 +73,9 @@ kept. Pending/failed batches are never cleaned. `python -m pipeline.local cleanu
 also cleans older finished batches, with no cloud access; updates do this too.
 
 Defaults live in `config.json`: three tournaments / 30 days; 20 videos per run;
-720p; five highlights per match; 200 highlights / 2 GiB retained; no age expiry.
+720p; unlimited qualifying shots per match for manual review; five per match
+for unattended automatic selection only (`maxHighlightsPerMatch`);
+200 highlights / 2 GiB retained; no age expiry.
 Full recordings are temporary and never uploaded. Diagnostics stay local.
 The source downloader can optionally use `YOUTUBE_COOKIES_FILE` if you later
 configure an authorized session; none is read from your browser automatically.
@@ -86,3 +105,8 @@ Tests cover event order, false identity/pot cases, near-pocket exclusions,
 camera stability, discovery, retention, staging, selective publication, resumable
 failure and review HTTP/range/security. Synthetic tests do not measure real-video
 detector accuracy.
+Compressed numeric trajectory fixtures cover confirmed real banks, a post-contact
+cue-ball rebound, pre-break cue-ball positioning and three user-corrected false
+banks. Their provenance is in `tests/fixtures/README.md`; they are not a recall
+benchmark. Two later short-cushion banks remain automatic misses; confirmed
+curated publication is separate from detector performance.

@@ -95,21 +95,62 @@ def stable_table(masks):
     return quad/[w,h],agreement
 
 
+def cloth_mask(frame, minimum_saturation=65):
+    h, w = frame.shape[:2]
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    cloth = cv2.inRange(hsv, np.array([35, minimum_saturation, 55]), np.array([120, 255, 255]))
+    cloth[:round(h * .07)] = 0; cloth[round(h * .96):] = 0
+    cloth[:, :round(w * .06)] = 0; cloth[:, round(w * .94):] = 0
+    return cv2.morphologyEx(cloth, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+
+
+def refine_cushion_seams(corners, frames):
+    """Find a persistent inner cushion seam when cushion and cloth share blue.
+
+    Colour masks can include the cushion top. Only move a fitted edge inward
+    when a second dark seam has bright material on BOTH sides in most frames.
+    A plain colour boundary or a passing player is not sufficient evidence.
+    """
+    h, w = frames[0].shape[:2]
+    quad = np.asarray(corners) * [w, h]
+    center = quad.mean(axis=0)
+    values = [cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[:, :, 2] for frame in frames]
+    lines, insets = [], []
+    for a, b in zip(quad, np.roll(quad, -1, axis=0)):
+        unit = (b-a) / np.linalg.norm(b-a)
+        normal = np.array([-unit[1], unit[0]])
+        if np.dot(normal, center-(a+b)/2) < 0: normal = -normal
+        points = np.rint([a+(b-a)*t+normal*d for d in range(1, 21) for t in np.linspace(.2, .8, 21)]).astype(int)
+        inset = 0
+        if (points >= 0).all() and (points[:, 0] < w).all() and (points[:, 1] < h).all():
+            profiles = np.array([np.median(v[points[:, 1], points[:, 0]].reshape(20, 21), axis=1) for v in values])
+            candidates = []
+            for i in range(4, 16):
+                contrast = (np.mean(profiles[:, i-4:i-1], axis=1) + np.mean(profiles[:, i+2:i+5], axis=1))/2 - profiles[:, i]
+                if np.median(contrast) > 30 and np.mean(contrast > 20) >= .75:
+                    candidates.append((float(np.median(contrast)), i+1))
+            if candidates: inset = max(candidates)[1]
+        lines.append((a+normal*inset, unit)); insets.append(inset)
+    fitted = []
+    for i in range(4):
+        p, v = lines[i-1]; q, u = lines[i]
+        fitted.append(p + np.linalg.solve(np.column_stack([v, -u]), q-p)[0]*v)
+    return np.asarray(fitted)/[w,h], insets
+
+
 def calibrate(video, duration, output):
     output = Path(output); output.mkdir(parents=True, exist_ok=True)
     diagnostic = output / 'calibration-debug'; diagnostic.mkdir(exist_ok=True)
-    samples = []
+    samples, frames = [], []
     cap = cv2.VideoCapture(str(video)); masks = []
     for index, t in enumerate(np.linspace(min(20, duration * .1), max(1, duration - 10), 14)):
         cap.set(cv2.CAP_PROP_POS_MSEC, float(t) * 1000)
         ok, frame = cap.read()
         if not ok: continue
         frame = cv2.resize(frame, (960, round(frame.shape[0] * 960 / frame.shape[1])))
-        h, w = frame.shape[:2]; hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        cloth = cv2.inRange(hsv, np.array([35, 65, 55]), np.array([120, 255, 255]))
-        cloth[:round(h * .07)] = 0; cloth[round(h * .96):] = 0
-        cloth[:, :round(w * .06)] = 0; cloth[:, round(w * .94):] = 0
-        cloth = cv2.morphologyEx(cloth, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        h, w = frame.shape[:2]
+        frames.append((index, frame))
+        cloth = cloth_mask(frame)
         cv2.imwrite(str(diagnostic / f'frame-{index:02}.jpg'), frame)
         cv2.imwrite(str(diagnostic / f'mask-{index:02}.png'), cloth)
         samples.append(dict(index=index, seconds=float(t)))
@@ -123,12 +164,26 @@ def calibrate(video, duration, output):
         majority = (np.mean(np.asarray(masks)>0,axis=0) > .55).astype(np.uint8)*255
         cv2.imwrite(str(diagnostic / 'consensus.png'), majority)
     try:
-        corners,agreement = stable_table(masks)
+        saturation = 65
+        try:
+            corners,agreement = stable_table(masks)
+        except ValueError:
+            if not masks: raise
+            # Muted blue furniture/clothing can join the foreground cloth.
+            # Retry a more saturated mask, keeping every geometric/multi-frame
+            # boundary check. Never substitute hand-marked corners silently.
+            retry = [cloth_mask(frame, 90) for _, frame in frames]
+            corners,agreement = stable_table(retry)
+            masks, saturation = retry, 90
+            for (index, _), mask in zip(frames, masks):
+                cv2.imwrite(str(diagnostic / f'mask-{index:02}.png'), mask)
+            cv2.imwrite(str(diagnostic / 'consensus.png'), (np.mean(np.asarray(masks)>0,axis=0)>.55).astype(np.uint8)*255)
         # Horizontal views require separate calibration rather than silently
         # swapping the dimensions used for shot-distance and cushion analysis.
         width = (np.linalg.norm(corners[1] - corners[0]) + np.linalg.norm(corners[2] - corners[3])) / 2
         height = (np.linalg.norm(corners[3] - corners[0]) + np.linalg.norm(corners[2] - corners[1])) / 2
         if height < width * .65: raise ValueError('Horizontal table camera is not calibrated by this version')
+        corners, seam_insets = refine_cushion_seams(corners, [frame for _, frame in frames])
     except ValueError as error:
         (diagnostic/'failure.json').write_text(json.dumps(dict(error=str(error), samples=samples), indent=2), encoding='utf-8')
         raise ValueError(f'{error}. Calibration diagnostics: {diagnostic}') from None
@@ -139,7 +194,7 @@ def calibrate(video, duration, output):
         pixels = np.rint(corners * [preview.shape[1], preview.shape[0]]).astype(np.int32)
         cv2.polylines(preview, [pixels], True, (0, 0, 255), 2)
         cv2.imwrite(str(diagnostic/'fitted.jpg'), preview)
-    (output/'calibration.json').write_text(json.dumps(dict(corners=corners.tolist(),edgeAgreement=agreement),indent=2),encoding='utf-8')
+    (output/'calibration.json').write_text(json.dumps(dict(corners=corners.tolist(),edgeAgreement=agreement,saturationThreshold=saturation,seamInsets=seam_insets),indent=2),encoding='utf-8')
     return corners.tolist()
 
 

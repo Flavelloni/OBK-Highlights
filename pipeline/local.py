@@ -14,7 +14,7 @@ import uuid
 
 from pipeline import discovery
 from pipeline.run import ROOT, analyze_match, config, now
-from pipeline.storage import CloudStore
+from pipeline.storage import CloudStore, publishable_rows
 
 BATCHES = ROOT / '.work' / 'batches'
 DEFAULTS = dict(GCP_PROJECT_ID='ballbuddy-97095', MEDIA_BUCKET='ballbuddy-97095-obk-highlights',
@@ -238,6 +238,8 @@ def publish_batch(cloud, directory, batch, skip_review=False):
         raise ValueError(f'Cannot publish an incomplete batch: {progress_text(batch)}. '
                          'Nothing uploaded. Use -Action resume to retry failed/unprocessed recordings.')
     rows = approved_rows(directory, batch, skip_review)
+    feed = cloud.read('feed.json', default={'highlights': []})
+    rows = publishable_rows(feed.get('highlights', []), rows)
     # Validate every file BEFORE the first upload, and upload only approved media.
     names = sorted({name for row in rows for name in row['objects']})
     for name in names:
@@ -327,7 +329,11 @@ def main():
             print(f'Reviewing local results: {progress_text(batch)}. This action does not publish.', flush=True)
         if args.action in ('update', 'reprocess', 'resume', 'review') and not args.skip_review and candidate_rows(batch):
             from pipeline.review import review_batch
-            review_batch(directory, batch)
+            # Keep the review request alive until publication succeeds/fails so
+            # the browser can distinguish a saved selection from a live feed.
+            publisher = (lambda: publish_batch(local_store(), directory, batch)) if args.action != 'review' else None
+            review_batch(directory, batch, publisher=publisher)
+            return
         if args.action in ('update', 'reprocess', 'resume', 'publish'):
             publish_batch(cloud if args.action in ('update', 'reprocess', 'resume') else local_store(), directory, batch, args.skip_review)
 

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "examples": [
+    {"videoId":"IOS_N2vXEhU","matchUrl":"https://stream.sportblox.net/turneringer/93595447/match/94570885","sourceFile":"IOS_N2vXEhU-001365.mp4","sourceOffsetSeconds":1365,"motionLocalSeconds":13.3,"potLocalSeconds":15.3,"userTimestamp":"22:53","approval":"user-confirmed-bank"},
+    {"videoId":"vUoPkyDvS9c","matchUrl":"https://stream.sportblox.net/turneringer/93452986/match/94455496","sourceFile":"vUoPkyDvS9c-914.mp4","sourceOffsetSeconds":914,"motionLocalSeconds":11.8,"potLocalSeconds":14.6,"userTimestamp":"15:22","approval":"user-confirmed-bank"},
+    {"videoId":"vUoPkyDvS9c","matchUrl":"https://stream.sportblox.net/turneringer/93452986/match/94455496","sourceFile":"vUoPkyDvS9c-1347.mp4","calibrationSourceFile":"vUoPkyDvS9c-914.mp4","sourceOffsetSeconds":1347,"motionLocalSeconds":11.2,"potLocalSeconds":15.2,"userTimestamp":"22:35","approval":"user-confirmed-bank"},
+    {"videoId":"vUoPkyDvS9c","matchUrl":"https://stream.sportblox.net/turneringer/93452986/match/94455496","sourceFile":"vUoPkyDvS9c-1887.mp4","calibrationSourceFile":"vUoPkyDvS9c-914.mp4","sourceOffsetSeconds":1887,"motionLocalSeconds":10.4,"potLocalSeconds":13.4,"userTimestamp":"31:35","approval":"user-confirmed-bank"}
+  ]
+}

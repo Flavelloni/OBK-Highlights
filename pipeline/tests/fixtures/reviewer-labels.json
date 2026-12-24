@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-24",
+  "labelSource": "User review; not independently re-verified by the assistant",
+  "batch": "20261223-230303-6c34f2",
+  "purpose": "Retain classifier mistakes for future investigation and regression tests. Labels alone are not executable detector regressions.",
+  "examples": [
+    {
+      "id": "nKosG8c7uiU-621400",
+      "sourceUrl": "https://www.youtube.com/watch?v=nKosG8c7uiU&t=619",
+      "startSeconds": 619.133,
+      "detectedTags": ["bank"],
+      "rejectedTags": ["bank"],
+      "confirmedTags": [],
+      "note": "Not a bank. No further shot type or pot outcome supplied."
+    },
+    {
+      "id": "WVUSUke9uZA-3143233",
+      "sourceUrl": "https://www.youtube.com/watch?v=WVUSUke9uZA&t=3141",
+      "startSeconds": 3141.333,
+      "detectedTags": ["bank"],
+      "rejectedTags": ["bank"],
+      "confirmedTags": [],
+      "note": "Not a bank. No further shot type or pot outcome supplied."
+    },
+    {
+      "id": "WVUSUke9uZA-4037267",
+      "sourceUrl": "https://www.youtube.com/watch?v=WVUSUke9uZA&t=4032",
+      "startSeconds": 4032.0,
+      "detectedTags": ["bank", "long-pot"],
+      "rejectedTags": ["bank"],
+      "confirmedTags": ["kick"],
+      "note": "A kick, not a bank. Long-pot tag was not assessed by the user."
+    }
+  ]
+}

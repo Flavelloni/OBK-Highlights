@@ -31,13 +31,19 @@ These instructions apply to this entire repository on every task.
   upload or update the processing ledger until the user publishes the batch.
 - Manual-review proposals and automatic publication must use separate gates.
   Show uncertainty warnings to reviewers; never auto-publish review-only clips.
+  Between-frame cushion contacts and extrapolated pocket entries are review
+  hypotheses, not verified events. Preserve their flags and automatic rejection.
 - Reject corrupt startup frames when learning cloth colour. Zero detected
   shots is an analysis failure, not proof that a match has no highlights.
-- Exclude object balls initially near any pocket, regardless of cue distance.
+- Exclude object balls initially near any pocket, regardless of cue distance,
+  except bank shots. Banks retain all pot/contact/identity/review safety gates.
 - Publish only after media uploads succeed. Enforce retention by both count and
   bytes, updating the feed before removing old media. Never delete source videos
   or objects outside this application's buckets and prefixes.
 - Persist processing state across jobs; retries must not publish duplicates.
+- Explicitly user-confirmed examples may use the curated publishing path. Keep
+  their provenance separate from detector success; never mark a full match
+  processed solely because selected example shots were published.
 - Automated selections are heuristic. Do not label them as human/video-reviewed.
   Preserve diagnostic reports and reject uncertain camera/ball tracking.
 - Player names on a reel identify the match participants, unless the actual

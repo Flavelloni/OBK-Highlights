@@ -11,6 +11,14 @@ ORIGIN = 'https://stream.sportblox.net'
 VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 
 
+def clean_text(text):
+    """Repair only reversible UTF-8-as-Latin-1 mojibake in source labels."""
+    if '\u00c3' in text or '\u00c2' in text:
+        try: return text.encode('latin-1').decode('utf-8')
+        except (UnicodeEncodeError, UnicodeDecodeError): pass
+    return text
+
+
 class Scripts(HTMLParser):
     def __init__(self):
         super().__init__(); self.inside = False; self.scripts = []
@@ -98,14 +106,14 @@ def parse_matches(html, tournament):
                     raise ValueError('A recording is shared by multiple matches; match time boundaries are required')
                 players = []
                 for side in ('A', 'B'):
-                    name = obj['player' + side]
+                    name = clean_text(obj['player' + side])
                     player_id = str(obj.get('player' + side + 'Id') or name)
                     image = obj.get('player' + side + 'Image')
                     if image and not image.startswith(('https://img.cuescore.com/', 'https://storage.googleapis.com/')): image = None
                     players.append(dict(id=player_id, name=name, imageUrl=image,
                                         profileUrl='https://cuescore.com/player/' + player_id if player_id.isdigit() else None))
                 seen[video] = dict(videoId=video, matchId=str(obj['id']), tournamentId=str(tournament['id']),
-                    tournament=tournament['name'], playedAt=tournament['startsAt'], players=players,
+                    tournament=clean_text(tournament['name']), playedAt=tournament['startsAt'], players=players,
                     table=str(obj.get('table') or ''), tableId=str(obj.get('tableId') or ''),
                     discipline=obj.get('discipline') or tournament.get('discipline'),
                     matchUrl=f"{ORIGIN}/turneringer/{tournament['id']}/match/{obj['id']}",
