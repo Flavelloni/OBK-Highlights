@@ -30,5 +30,5 @@ suspend fun loadFeed(): Feed {
             h.tournament as String, h.playedAt as String, (h.startSeconds as Number).toDouble(),
             h.tournamentId as? String ?: h.tournament as String)
     }
-    return Feed(highlights, data.updatedAt as? String ?: "")
+    return Feed(newestTournamentFirst(highlights), data.updatedAt as? String ?: "")
 }

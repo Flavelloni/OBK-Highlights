@@ -277,6 +277,19 @@ Player filters select match participants, not an inferred shooter. Filters can
 combine a player, a tournament and a shot type; Home clears all filters.
 Only tournaments with currently published highlights appear in the selector.
 
+Reels and the tournament selector show the newest tournament first, using its
+match date rather than publication time. Scrolling past the last reel continues
+from the first; scrolling upward from the first returns to the last. This also
+works inside the currently selected player/tournament/shot-type filters.
+
+Each retained shot has a shareable URL, for example
+`https://flavelloni.github.io/OBK-Highlights/?shot=IOS_N2vXEhU-1380300`.
+The address bar follows the visible shot without adding a browser-history entry
+for every scroll. A shared link opens that shot directly, including an older
+tournament. Missing/deleted shots fall back to the latest highlights with a
+short notice. The Share button opens Copy link, WhatsApp, Email and native
+sharing where available. Playback pauses while that sheet is open.
+
 GitHub Pages deployment remains automatic when frontend changes reach `main`.
 **The scheduled GitHub processing workflow has been removed.** Downloads and
 analysis run only when you launch the local command. No self-hosted runner,
@@ -291,6 +304,14 @@ backend is unchanged. See [infra/README.md](infra/README.md).
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s pipeline/tests -v
 .\gradlew.bat :site:jsBrowserProductionWebpack
+.\gradlew.bat :site:jsBrowserTest
 ```
+
+`site/scripts/browser-navigation-smoke.mjs` runs the phone/desktop browser checks
+with built-in Node APIs. Serve a release build under `/OBK-Highlights/`, launch
+an isolated headless Chrome with a loopback CDP port, then set `PREVIEW_URL` and
+`CHROME_DEBUG_URL` if different from the script defaults. It uses an intentionally
+shuffled three-shot fixture, real public media and mocked native share/clipboard
+calls; it does not publish data or access a normal browser profile.
 
 [pipeline/README.md](pipeline/README.md) describes reusable modules and limits.

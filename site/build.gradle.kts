@@ -30,6 +30,11 @@ kobweb {
 }
 kotlin {
     configAsKobwebApplication("obkhighlights")
+    js {
+        browser {
+            testTask { useKarma { useChromeHeadless() } }
+        }
+    }
     sourceSets {
         jsMain.dependencies {
             implementation(libs.compose.runtime)

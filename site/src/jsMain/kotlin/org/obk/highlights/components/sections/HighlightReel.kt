@@ -15,7 +15,7 @@ import org.obk.highlights.model.Highlight
 import org.w3c.dom.HTMLVideoElement
 
 @Composable
-fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, nearby: Boolean) {
+fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, nearby: Boolean, slot: Int, warm: Boolean, onShare: () -> Unit) {
     var video by remember(shot.id) { mutableStateOf<HTMLVideoElement?>(null) }
     var paused by remember(shot.id) { mutableStateOf(false) }
     var loading by remember(shot.id) { mutableStateOf(true) }
@@ -27,7 +27,7 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
         else v?.pause()
         onDispose { v?.pause() }
     }
-    Column(Modifier.attrsModifier { classes("highlight-reel"); attr("data-index", index.toString()); attr("data-id", shot.id) }) {
+    Column(Modifier.attrsModifier { classes("highlight-reel"); attr("data-index", index.toString()); attr("data-slot", slot.toString()); attr("data-id", shot.id); attr("data-active", active.toString()) }) {
         Row(Modifier.attrsModifier { classes("reel-topline") }) {
             Row(Modifier.attrsModifier { classes("shot-tags") }) {
                 shot.tags.forEach { tag -> SpanText(when (tag) { "bank" -> "BANK SHOT"; "kick" -> "KICK SHOT"; else -> "LONG POT" }, Modifier.attrsModifier { classes("shot-tag") }) }
@@ -39,11 +39,11 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
             Video(attrs = {
                 classes("highlight-video"); if (nearby || active) attr("poster", shot.posterUrl)
                 if (nearby || active) attr("src", shot.videoUrl)
-                attr("preload", if (active) "auto" else if (nearby) "metadata" else "none")
+                attr("preload", if (active || warm) "auto" else if (nearby) "metadata" else "none")
                 attr("muted", ""); attr("playsinline", ""); attr("loop", "")
                 attr("aria-label", "${shot.tags.joinToString()} from ${shot.players.joinToString(" versus ") { it.name }}")
                 ref { v -> video = v; v.muted = true; onDispose { v.pause(); video = null } }
-                addEventListener("playing") { loading = false; paused = false }
+                addEventListener("playing") { loading = false; paused = false; failed = false }
                 addEventListener("waiting") { loading = true }
                 addEventListener("pause") { paused = true }
                 addEventListener("error") { failed = true; loading = false }
@@ -70,6 +70,7 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
             SpanText(shot.tournament, Modifier.attrsModifier { classes("tournament-name") })
             Row(Modifier.attrsModifier { classes("reel-links") }) {
                 SpanText(shot.playedAt.take(10), Modifier.attrsModifier { classes("match-date") })
+                Button(onClick = { onShare() }, modifier = Modifier.attrsModifier { classes("share-shot"); attr("aria-label", "Share this shot"); attr("aria-haspopup", "dialog") }) { FaShare(); SpanText("Share") }
                 if (shot.sourceUrl.isNotEmpty()) Link(shot.sourceUrl, modifier = Modifier.attrsModifier { attr("target", "_blank"); attr("rel", "noopener noreferrer"); classes("source-link") }) { SpanText("Full match"); FaArrowUpRightFromSquare() }
                 if (shot.matchUrl.isNotEmpty()) Link(shot.matchUrl, modifier = Modifier.attrsModifier { attr("target", "_blank"); attr("rel", "noopener noreferrer"); classes("source-link") }) { SpanText("SportBlox") }
             }
