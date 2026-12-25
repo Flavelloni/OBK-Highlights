@@ -7,7 +7,7 @@ const debug=process.env.CHROME_DEBUG_URL||'http://127.0.0.1:9247';
 const out=new URL('../../.work/share-browser-screens/',import.meta.url);await mkdir(out,{recursive:true});
 const feed=await(await fetch('https://storage.googleapis.com/ballbuddy-97095-obk-highlights/feed.json')).json();
 assert(feed.highlights.length>=3,'Need three real media examples for the smoke test');
-const sample=(index,id,tournamentId,playedAt,startSeconds)=>({...feed.highlights[index],id,tournamentId,tournament:tournamentId==='latest'?'Newest tournament':'Older tournament',playedAt,startSeconds});
+const sample=(index,id,tournamentId,playedAt,startSeconds)=>({...feed.highlights[index],id,tournamentId,tournament:tournamentId==='latest'?'Oslo BK Klubbturnering - 24. desember 2026':'Older tournament',playedAt,startSeconds});
 const fixture={...feed,highlights:[sample(0,'share-old','old','2026-12-16T17:00:00Z',40),sample(1,'share-new-2','latest','2026-12-24T17:00:00Z',10),sample(2,'share-new-1','latest','2026-12-24T17:00:00Z',20)]};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(width,height,query=''){
@@ -35,6 +35,11 @@ for(const [width,height] of [[1440,1000],[390,844],[320,568]]){
   await p.until(`${active}?.dataset.id==='share-new-1' && ${active}?.dataset.slot==='1'`);
   assert.deepEqual(await p.ev("[...document.querySelectorAll('.highlight-reel')].slice(1,-1).map(e=>e.dataset.id)"),['share-new-1','share-new-2','share-old']);
   assert.equal(await p.ev("new URLSearchParams(location.search).get('shot')"),'share-new-1');
+  const tournament=await p.ev(`(()=>{const reel=${active},title=reel.querySelector('.tournament-name'),players=reel.querySelector('.match-players'),r=title.getBoundingClientRect(),s=getComputedStyle(title);return{text:title.textContent,display:s.display,fontSize:parseFloat(s.fontSize),weight:parseInt(s.fontWeight),left:r.left,right:r.right,top:r.top,bottom:r.bottom,playersTop:players.getBoundingClientRect().top,clipped:title.scrollHeight>title.clientHeight+1,videoHeight:reel.querySelector('video').getBoundingClientRect().height}})()`);
+  assert.equal(tournament.text,fixture.highlights[2].tournament);
+  assert.notEqual(tournament.display,'none');assert(tournament.fontSize>=16 && tournament.weight>=600);
+  assert(tournament.left>=0 && tournament.right<=width && tournament.top>=0 && tournament.bottom<=height);
+  assert(tournament.bottom<=tournament.playersTop && !tournament.clipped);assert(tournament.videoHeight>150);
   await p.click('.highlight-reel[data-active="true"] .share-shot');await p.until("!!document.querySelector('.share-dialog')");
   await p.until("[...document.querySelectorAll('video')].every(v=>v.paused)");
   assert(await p.ev("document.querySelector('.app').hasAttribute('inert')"));
@@ -69,7 +74,7 @@ for(const [width,height] of [[1440,1000],[390,844],[320,568]]){
   assert.equal(await p.ev(`${active}.dataset.id`),'share-old');
   await p.click('[aria-label="OBK Highlights home"]');await p.until(`${active}?.dataset.id==='share-new-1' && document.querySelectorAll('.highlight-reel').length===5`);
   await p.capture('reel-'+width);assert.equal(p.errors.length,0,JSON.stringify(p.errors));
-  console.log('PASS',width,'ordering, URL, share/copy/cancel, modal pause/focus, native wraparound, tournament filter and Home');
+  console.log('PASS',width,'prominent tournament heading, ordering, URL, share/copy/cancel, modal pause/focus, native wraparound, tournament filter and Home');
  }catch(error){await p.capture('failure-'+width);console.log(JSON.stringify(p.errors));throw error;}finally{await p.close();}
 }
 for(const [query,expected] of [['?shot=share-old','share-old'],['?shot=removed-shot','share-new-1']]){

@@ -58,6 +58,7 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
             }
         }
         Column(Modifier.attrsModifier { classes("reel-caption") }) {
+            SpanText(shot.tournament, Modifier.attrsModifier { classes("tournament-name"); attr("role", "heading"); attr("aria-level", "2") })
             Row(Modifier.attrsModifier { classes("match-players") }) {
                 shot.players.forEachIndexed { i, player ->
                     if (i > 0) SpanText("vs", Modifier.attrsModifier { classes("versus") })
@@ -67,7 +68,6 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
                     }
                 }
             }
-            SpanText(shot.tournament, Modifier.attrsModifier { classes("tournament-name") })
             Row(Modifier.attrsModifier { classes("reel-links") }) {
                 SpanText(shot.playedAt.take(10), Modifier.attrsModifier { classes("match-date") })
                 Button(onClick = { onShare() }, modifier = Modifier.attrsModifier { classes("share-shot"); attr("aria-label", "Share this shot"); attr("aria-haspopup", "dialog") }) { FaShare(); SpanText("Share") }
