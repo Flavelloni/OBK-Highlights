@@ -32,6 +32,57 @@ class DiscoveryTests(unittest.TestCase):
         result = parse_tournaments(flight({'tournaments': [other, future, self.t]}), self.cfg, datetime(2026,12,22,tzinfo=timezone.utc))
         self.assertEqual([t['id'] for t in result], ['123'])
 
+    def test_active_tournament_is_prioritized_within_recent_tournament_limit(self):
+        active=dict(self.t,id='124',name='Oslo Christmas Classic',status='ACTIVE',startsAt='2026-12-27T09:00:00Z')
+        previous=dict(self.t,id='122',startsAt='2026-12-16T17:00:00Z')
+        oldest=dict(self.t,id='121',startsAt='2026-12-14T17:00:00Z')
+        result=parse_tournaments(flight({'tournaments':[oldest,previous,self.t,active]}),self.cfg,
+            datetime(2026,12,27,14,tzinfo=timezone.utc))
+        self.assertEqual([t['id'] for t in result],['124','123','122'])
+
+    def test_only_active_and_completed_tournament_statuses_are_eligible(self):
+        for status in ('SCHEDULED','UPCOMING','CANCELLED','DRAFT','UNKNOWN','REGISTERING',None):
+            with self.subTest(status=status):
+                tournament=dict(self.t,status=status)
+                self.assertEqual(parse_tournaments(flight({'tournaments':[tournament]}),self.cfg,
+                    datetime(2026,12,27,tzinfo=timezone.utc)),[])
+
+    def test_active_tournaments_still_respect_club_visibility_date_and_id_gates(self):
+        active=dict(self.t,status='ACTIVE')
+        excluded=[dict(active,organizer='Another club',club={'slug':'another'}),
+            dict(active,visibility='PRIVATE'),dict(active,startsAt='2027-01-01T00:00:00Z'),
+            dict(active,startsAt='2026-10-01T00:00:00Z'),dict(active,id='invalid')]
+        for tournament in excluded:
+            with self.subTest(tournament=tournament):
+                self.assertEqual(parse_tournaments(flight({'tournaments':[tournament]}),self.cfg,
+                    datetime(2026,12,27,tzinfo=timezone.utc)),[])
+
+    def test_active_tournament_exposes_only_finished_matches_and_ended_parts(self):
+        active=dict(self.t,id='124',status='ACTIVE',startsAt='2026-12-27T09:00:00Z')
+        tournaments=parse_tournaments(flight({'tournaments':[active]}),self.cfg,
+            datetime(2026,12,27,14,tzinfo=timezone.utc))
+        finished=dict(self.match,stream={'parts':[
+            {'videoId':'KTM_VFqcCT8','status':'COMPLETED'},
+            {'videoId':'IOS_N2vXEhU','status':'ENDED'},
+            {'videoId':'vUoPkyDvS9c','status':'LIVE'}]})
+        playing=dict(self.match,id='2',status='PLAYING')
+        waiting=dict(self.match,id='3',status='WAITING')
+        matches=parse_matches(flight({'matches':[playing,finished,waiting]}),tournaments[0])
+        self.assertEqual([m['videoId'] for m in matches],['KTM_VFqcCT8','IOS_N2vXEhU'])
+        self.assertTrue(all(m['tournamentId']=='124' for m in matches))
+
+    def test_active_tournament_still_rejects_live_flags_and_unavailable_parts(self):
+        active=dict(self.t,status='ACTIVE')
+        streams=[{'isBroadcastActive':True,'parts':self.match['stream']['parts']},
+            {'isConfirmedLive':True,'parts':self.match['stream']['parts']}]
+        streams += [{'parts':[{'videoId':'KTM_VFqcCT8','status':status}]}
+            for status in ('LIVE','ACTIVE','STARTING','PLAYING')]
+        streams += [{'parts':[{'videoId':'KTM_VFqcCT8','status':'COMPLETED','availability':availability}]}
+            for availability in ('private','deleted','unavailable')]
+        for stream in streams:
+            with self.subTest(stream=stream):
+                self.assertEqual(parse_matches(flight({'matches':[dict(self.match,stream=stream)]}),active),[])
+
     def test_restarted_broadcast_parts_are_all_discovered(self):
         self.match['stream']['parts'].append(dict(videoId='IOS_N2vXEhU',status='COMPLETED'))
         result = parse_matches(flight({'matches': [self.match]}), self.t)

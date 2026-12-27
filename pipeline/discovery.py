@@ -78,7 +78,9 @@ def parse_tournaments(html, config, now=None):
             if not all(key in obj for key in ('id', 'name', 'startsAt', 'organizer', 'status')): continue
             club = obj.get('club') or {}
             if club.get('slug') != config['clubSlug'] and obj['organizer'].casefold() != config['clubName'].casefold(): continue
-            if obj['status'] != 'COMPLETED' or obj.get('visibility', 'PUBLIC') != 'PUBLIC': continue
+            # An ongoing tournament can already have completed match recordings.
+            # Match/broadcast gates below still exclude live or unfinished play.
+            if obj['status'] not in ('ACTIVE', 'COMPLETED') or obj.get('visibility', 'PUBLIC') != 'PUBLIC': continue
             started = datetime.fromisoformat(obj['startsAt'].replace('Z', '+00:00'))
             if started > now or started < now - timedelta(days=config['lookbackDays']): continue
             if not str(obj['id']).isdigit(): continue

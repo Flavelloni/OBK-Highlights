@@ -8,11 +8,17 @@ See the root README for commands, login and resume instructions.
 ## Modules
 
 - `discovery.py`: decodes public Next.js flight JSON without executing page JS.
-  Finds recent completed OBK tournaments and recordings; preserves match/player
+  Finds recent active/completed OBK tournaments, then selects only finished
+  matches with ended recordings. Live flags and unfinished broadcasts remain
+  excluded during ongoing tournaments. Preserves match/player
   names, images and completed broadcast parts. Rejects recordings shared by
   multiple matches without unambiguous timing information.
 - `camera.py`: estimates a fixed table across many frames and rejects unstable
   views. Cropping preserves the table and pockets rather than forcing portrait.
+  If ordinary and saturation-only masks fail, a brighter-mask retry excludes
+  dark blue furniture joined to the cloth. All attempts retain the same
+  multi-frame/geometry gates; dim valid cloth keeps its original mask. Success
+  and failure diagnostics record mask thresholds and each attempted fit.
 - `vendor/extract_pool_shots.py`: standalone copy of the shotprediction segmenter.
 - `tracker.py`: POC trajectory tracking, cushion events and pot candidates.
   Review mode permits bounded near-rail reversals and short pocket-entry

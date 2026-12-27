@@ -17,7 +17,9 @@ Start with one recording to try the complete process. Omit `-MaxVideos 1`
 to process up to 20 new recordings. Leave your computer awake while it works.
 Analysis can take considerably longer than downloading.
 
-The command checks recent completed OBK tournaments on SportBlox, skips
+The command checks recent ongoing and completed OBK tournaments on SportBlox,
+but only selects finished matches with ended recordings; live broadcasts and
+unfinished matches are excluded even while a tournament is ongoing. It skips
 completed video IDs, downloads on your network, calibrates the camera, detects
 shots, and stages candidate clips **locally**. It then opens a browser review:
 
@@ -242,7 +244,7 @@ Change it in `pipeline/config.json` if review suggests a different threshold.
 Two existing archive examples were removed to follow this rule; three remain.
 Classifier scores are rankings, not calibrated accuracy percentages.
 
-Defaults: three recent completed tournaments within 30 days, 720p downloads,
+Defaults: three recent ongoing/completed tournaments within 30 days, 720p downloads,
 all qualifying non-overlapping shots for manual review, and **200 highlights /
 2 GiB** retained media. Only unattended automatic selection is capped at five
 highlights per match (`maxHighlightsPerMatch`).
