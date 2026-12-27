@@ -95,10 +95,10 @@ def stable_table(masks):
     return quad/[w,h],agreement
 
 
-def cloth_mask(frame, minimum_saturation=65):
+def cloth_mask(frame, minimum_saturation=65, minimum_value=55):
     h, w = frame.shape[:2]
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    cloth = cv2.inRange(hsv, np.array([35, minimum_saturation, 55]), np.array([120, 255, 255]))
+    cloth = cv2.inRange(hsv, np.array([35, minimum_saturation, minimum_value]), np.array([120, 255, 255]))
     cloth[:round(h * .07)] = 0; cloth[round(h * .96):] = 0
     cloth[:, :round(w * .06)] = 0; cloth[:, round(w * .94):] = 0
     return cv2.morphologyEx(cloth, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
@@ -163,21 +163,28 @@ def calibrate(video, duration, output):
     if masks:
         majority = (np.mean(np.asarray(masks)>0,axis=0) > .55).astype(np.uint8)*255
         cv2.imwrite(str(diagnostic / 'consensus.png'), majority)
+    attempts = []
     try:
-        saturation = 65
-        try:
-            corners,agreement = stable_table(masks)
-        except ValueError:
-            if not masks: raise
-            # Muted blue furniture/clothing can join the foreground cloth.
-            # Retry a more saturated mask, keeping every geometric/multi-frame
-            # boundary check. Never substitute hand-marked corners silently.
-            retry = [cloth_mask(frame, 90) for _, frame in frames]
-            corners,agreement = stable_table(retry)
-            masks, saturation = retry, 90
-            for (index, _), mask in zip(frames, masks):
-                cv2.imwrite(str(diagnostic / f'mask-{index:02}.png'), mask)
-            cv2.imwrite(str(diagnostic / 'consensus.png'), (np.mean(np.asarray(masks)>0,axis=0)>.55).astype(np.uint8)*255)
+        # Dark, saturated blue chairs can attach to the far cushion even after
+        # the saturation retry. Only try a brighter mask when the earlier fits
+        # fail; dim but otherwise valid cloth keeps the original thresholds.
+        # Every attempt must pass the SAME geometry and multi-frame checks.
+        for saturation, minimum_value in ((65, 55), (90, 55), (90, 90)):
+            retry = masks if saturation == 65 else [cloth_mask(frame, saturation, minimum_value) for _, frame in frames]
+            if saturation != 65:
+                for (index, _), mask in zip(frames, retry):
+                    cv2.imwrite(str(diagnostic / f'mask-{index:02}.png'), mask)
+                cv2.imwrite(str(diagnostic / 'consensus.png'), (np.mean(np.asarray(retry)>0,axis=0)>.55).astype(np.uint8)*255)
+            attempt = dict(saturationThreshold=saturation, valueThreshold=minimum_value)
+            try:
+                corners,agreement = stable_table(retry)
+            except ValueError as error:
+                attempts.append(dict(attempt, accepted=False, error=str(error)))
+                if not masks or minimum_value == 90: raise
+            else:
+                attempts.append(dict(attempt, accepted=True))
+                masks = retry
+                break
         # Horizontal views require separate calibration rather than silently
         # swapping the dimensions used for shot-distance and cushion analysis.
         width = (np.linalg.norm(corners[1] - corners[0]) + np.linalg.norm(corners[2] - corners[3])) / 2
@@ -185,7 +192,7 @@ def calibrate(video, duration, output):
         if height < width * .65: raise ValueError('Horizontal table camera is not calibrated by this version')
         corners, seam_insets = refine_cushion_seams(corners, [frame for _, frame in frames])
     except ValueError as error:
-        (diagnostic/'failure.json').write_text(json.dumps(dict(error=str(error), samples=samples), indent=2), encoding='utf-8')
+        (diagnostic/'failure.json').write_text(json.dumps(dict(error=str(error), samples=samples, maskAttempts=attempts), indent=2), encoding='utf-8')
         raise ValueError(f'{error}. Calibration diagnostics: {diagnostic}') from None
     (diagnostic/'failure.json').unlink(missing_ok=True)
     (diagnostic/'samples.json').write_text(json.dumps(samples, indent=2), encoding='utf-8')
@@ -194,7 +201,7 @@ def calibrate(video, duration, output):
         pixels = np.rint(corners * [preview.shape[1], preview.shape[0]]).astype(np.int32)
         cv2.polylines(preview, [pixels], True, (0, 0, 255), 2)
         cv2.imwrite(str(diagnostic/'fitted.jpg'), preview)
-    (output/'calibration.json').write_text(json.dumps(dict(corners=corners.tolist(),edgeAgreement=agreement,saturationThreshold=saturation,seamInsets=seam_insets),indent=2),encoding='utf-8')
+    (output/'calibration.json').write_text(json.dumps(dict(corners=corners.tolist(),edgeAgreement=agreement,saturationThreshold=saturation,valueThreshold=minimum_value,maskAttempts=attempts,seamInsets=seam_insets),indent=2),encoding='utf-8')
     return corners.tolist()
 
 

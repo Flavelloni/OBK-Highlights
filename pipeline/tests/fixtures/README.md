@@ -40,3 +40,10 @@ The two short-cushion banks remain misses. The held-out 31:35 example also
 rejects an obstructed per-clip calibration sample; reusing automatic calibration
 from the same recording does not resolve its tracking miss. These limitations
 must not be hidden by publishing the separately user-confirmed clips.
+
+`camera-dark-furniture.json` stores simplified colour-mask outlines, not video
+pixels, from 14 calibration samples of AuybUjpIE98. Synthetic brightness layers
+reproduce the failed far-rail fit and its bright-mask recovery, including moving
+player obstructions and the end-of-match overlay. The expected corners are
+test-only references, never runtime calibration overrides. Tests also shift
+half the samples to ensure the retry still rejects a camera change.

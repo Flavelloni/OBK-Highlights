@@ -5,11 +5,58 @@ import tempfile
 from pathlib import Path
 import json
 from unittest.mock import patch, MagicMock
-from pipeline.camera import stable_table, calibrate, refine_cushion_seams
+from pipeline.camera import stable_table, calibrate, cloth_mask, refine_cushion_seams
 from pipeline.tracker import load_extractor
 
 
 class CameraTests(unittest.TestCase):
+    def dark_furniture_frames(self):
+        fixture=json.loads((Path(__file__).parent/'fixtures'/'camera-dark-furniture.json').read_text())
+        frames=[]
+        for row in fixture['samples']:
+            hsv=np.full((540,960,3),[0,0,20],np.uint8)
+            for key,value in [('dim',75),('bright',210)]:
+                cv2.fillPoly(hsv,[np.array(row[key],np.int32)],(105,180,value))
+            frames.append(cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR))
+        return frames,np.asarray(fixture['expectedCorners'])/[960,540]
+
+    def test_brightness_retry_repairs_real_far_rail_without_weakening_validation(self):
+        frames,expected=self.dark_furniture_frames()
+        for saturation in (65,90):
+            with self.assertRaisesRegex(ValueError,'inconsistent cushion'):
+                stable_table([cloth_mask(frame,saturation) for frame in frames])
+        cap=MagicMock();cap.read.side_effect=[(True,frame) for frame in frames]
+        with tempfile.TemporaryDirectory() as tmp,patch('pipeline.camera.cv2.VideoCapture',return_value=cap):
+            corners=calibrate(Path('source.mp4'),2442,Path(tmp))
+            report=json.loads((Path(tmp)/'calibration.json').read_text())
+            np.testing.assert_allclose(corners,expected,atol=.015)
+            self.assertEqual(report['valueThreshold'],90)
+            self.assertEqual([a['accepted'] for a in report['maskAttempts']],[False,False,True])
+            self.assertGreaterEqual(sum(score>.4 for score in report['edgeAgreement']),9)
+            self.assertTrue((Path(tmp)/'calibration-debug'/'fitted.jpg').is_file())
+
+    def test_brightness_retry_still_rejects_a_camera_switch(self):
+        frames,_=self.dark_furniture_frames()
+        frames[:7]=[np.roll(frame,110,axis=1) for frame in frames[:7]]
+        cap=MagicMock();cap.read.side_effect=[(True,frame) for frame in frames]
+        with tempfile.TemporaryDirectory() as tmp,patch('pipeline.camera.cv2.VideoCapture',return_value=cap):
+            with self.assertRaisesRegex(ValueError,'Calibration diagnostics'):
+                calibrate(Path('source.mp4'),2442,Path(tmp))
+            report=json.loads((Path(tmp)/'calibration-debug'/'failure.json').read_text())
+            self.assertEqual(len(report['maskAttempts']),3)
+            self.assertTrue(all(not a['accepted'] for a in report['maskAttempts']))
+
+    def test_dim_valid_cloth_keeps_original_brightness_threshold(self):
+        frame,_=self.colour_frame(104)
+        hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV);hsv[:,:,2]=np.minimum(hsv[:,:,2],75)
+        frame=cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR)
+        cap=MagicMock();cap.read.return_value=(True,frame)
+        with tempfile.TemporaryDirectory() as tmp,patch('pipeline.camera.cv2.VideoCapture',return_value=cap):
+            calibrate(Path('source.mp4'),600,Path(tmp))
+            report=json.loads((Path(tmp)/'calibration.json').read_text())
+            self.assertEqual(report['valueThreshold'],55)
+            self.assertEqual(len(report['maskAttempts']),1)
+
     def test_persistent_inner_seam_refines_blue_cushion_not_outer_colour_edge(self):
         frame=np.full((200,200,3),30,np.uint8)
         cv2.rectangle(frame,(40,40),(160,160),(220,220,220),-1)
