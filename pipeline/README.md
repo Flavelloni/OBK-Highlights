@@ -39,8 +39,15 @@ See the root README for commands, login and resume instructions.
   positions and all other pot, contact, identity, scratch and break gates remain.
   Inferred pocket/cushion events are always rejected by automatic selection,
   even if a review-mode analysis is passed to it accidentally.
+- `jump.py`: experimental pre-strike raised-cue evidence, only for manual-review
+  pots with a reliable cue identity/contact. See the limitations below.
 - `run.py`: shared downloader, analysis, crop/export and legacy per-worker stages.
 - `local.py`: sequential local batch orchestration, disk staging and publishing.
+  `update --player NAME_OR_ID` selects either match participant by exact full
+  name or Cuescore ID (case/whitespace normalized); repeat for OR matching.
+  Filtering precedes the video limit and keeps completed-video skipping and
+  discovery exclusions. Unknown filters fail before downloads. Saved batches
+  retain their filters; resume never refilters an existing selection.
   Local commands retry failed hosted downloads immediately. Only complete video
   IDs are skipped, including reviewed recordings with every candidate rejected.
   `reprocess --batch OLD --batch OTHER` explicitly revisits those recordings
@@ -94,6 +101,32 @@ YouTube accepts a session. Neither the path nor cookie contents are stored in
 batch metadata. See the root README for browser-side steps and resume commands.
 
 ## Limits
+
+### Experimental jump candidates (manual review only)
+
+Normal update/resume processing also looks for a raised-cue **proxy** before a
+cue-linked successful pot. A thin shaft near the stationary cue ball must be
+visible in at least three distinct pre-strike frames. Its direction is compared
+with the cue ball's initial travel direction projected onto the calibrated
+table, and an approximate camera-up direction. A steep line by itself is not
+enough. The extra scan decodes about one second only for eligible pots; it does
+not run in `--skip-review` mode or download another recording.
+
+This can propose short pots too: being a long pot/bank/kick is not required.
+Existing pot, contact, scatter, scratch and near-pocket checks still apply;
+only banks retain the near-pocket exemption. Review shows **Possible jump
+shot — please verify**. Raised-cue evidence is explicitly unverified and cannot
+pass automatic selection, even with another qualifying category. Approval
+still uses the ordinary review-and-publish workflow.
+
+Monocular footage cannot prove the cue was elevated or the ball airborne.
+Occlusion, dark cues, ambiguous angles, masse/swerve and tracker errors cause
+misses or false positives. Geometry/encoded-video tests are synthetic; real
+jump examples are still needed to assess and tune accuracy. Diagnostics retain
+the timestamps, shaft endpoints and method, not invented confidence scores.
+Categories remain available in review/diagnostics, but are hidden on the public
+website. Completed recordings and already-staged clips are not reprocessed
+automatically after an upgrade; new analysis uses the new detector.
 
 Scores are heuristic rankings, not confidence percentages. Automation can miss
 highlights or misidentify balls/pots; review is recommended. Banks need an

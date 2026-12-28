@@ -29,9 +29,6 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
     }
     Column(Modifier.attrsModifier { classes("highlight-reel"); attr("data-index", index.toString()); attr("data-slot", slot.toString()); attr("data-id", shot.id); attr("data-active", active.toString()) }) {
         Row(Modifier.attrsModifier { classes("reel-topline") }) {
-            Row(Modifier.attrsModifier { classes("shot-tags") }) {
-                shot.tags.forEach { tag -> SpanText(when (tag) { "bank" -> "BANK SHOT"; "kick" -> "KICK SHOT"; else -> "LONG POT" }, Modifier.attrsModifier { classes("shot-tag") }) }
-            }
             SpanText("${(index + 1).toString().padStart(2, '0')} / ${total.toString().padStart(2, '0')}", Modifier.attrsModifier { classes("reel-number") })
         }
         Box(Modifier.attrsModifier { classes("video-stage") }) {
@@ -41,7 +38,7 @@ fun HighlightReel(shot: Highlight, index: Int, total: Int, active: Boolean, near
                 if (nearby || active) attr("src", shot.videoUrl)
                 attr("preload", if (active || warm) "auto" else if (nearby) "metadata" else "none")
                 attr("muted", ""); attr("playsinline", ""); attr("loop", "")
-                attr("aria-label", "${shot.tags.joinToString()} from ${shot.players.joinToString(" versus ") { it.name }}")
+                attr("aria-label", "Highlight from ${shot.players.joinToString(" versus ") { it.name }}")
                 ref { v -> video = v; v.muted = true; onDispose { v.pause(); video = null } }
                 addEventListener("playing") { loading = false; paused = false; failed = false }
                 addEventListener("waiting") { loading = true }

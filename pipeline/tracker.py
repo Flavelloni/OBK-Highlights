@@ -18,8 +18,8 @@ import time
 import cv2
 import numpy as np
 
-VERSION = 4
-RULES_VERSION = 8
+VERSION = 5
+RULES_VERSION = 9
 POCKETS = np.array([[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2]], float)
 
 
@@ -359,8 +359,19 @@ def classify(tracks, start, end, for_review=False):
         return object_only_candidate(tracks,start,end,for_review=for_review)
     if not pots[0]['tags']:
         fallback=object_only_candidate(tracks,start,end,for_review=for_review)
-        if fallback['accepted']: return fallback
-    return dict(accepted=bool(pots[0]["tags"]),reason="Highlight candidate" if pots[0]["tags"] else "Successful pot below highlight thresholds",pots=pots)
+        if fallback['accepted']:
+            if not for_review: return fallback
+            # Preserve the existing object-path fallback AND cue-linked short
+            # pots for the raised-cue scan; do not drop either kind of evidence.
+            by_id = {p['trackId']: p for p in pots}
+            for candidate in fallback['pots']:
+                existing = by_id.get(candidate['trackId'])
+                if existing is None: pots.append(candidate)
+                elif not existing['tags']:
+                    existing['tags'] = candidate['tags'][:]
+                    existing['score'] = max(existing['score'], candidate['score'])
+    accepted = any(p['tags'] for p in pots) if for_review else bool(pots[0]['tags'])
+    return dict(accepted=accepted,reason="Highlight candidate" if accepted else "Successful pot below highlight thresholds",pots=pots)
 
 
 def analyze_shot(config, extractor, item):
@@ -402,6 +413,9 @@ def analyze_shot(config, extractor, item):
     result.update(folder=item["folder"],start=start,end=end,motionStart=item["motion_start_seconds"],motionEnd=item["motion_end_seconds"],
                   clearFraction=round(float(np.median(clear)),3),
                   tracks=[dict(id=t.id,samples=t.samples,white=round(float(np.median(t.whites[:8])),3),colour=t.colour.tolist()) for t in tracks if len(t.samples)>=5])
+    if config.get('forReview', False) and result.get('pots'):
+        from pipeline import jump
+        jump.scan(config['source'], result, np.linalg.inv(homography), (width, height))
     return result
 
 

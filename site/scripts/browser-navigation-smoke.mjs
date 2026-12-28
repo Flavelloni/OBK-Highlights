@@ -7,7 +7,7 @@ const debug=process.env.CHROME_DEBUG_URL||'http://127.0.0.1:9247';
 const out=new URL('../../.work/share-browser-screens/',import.meta.url);await mkdir(out,{recursive:true});
 const feed=await(await fetch('https://storage.googleapis.com/ballbuddy-97095-obk-highlights/feed.json')).json();
 assert(feed.highlights.length>=3,'Need three real media examples for the smoke test');
-const sample=(index,id,tournamentId,playedAt,startSeconds)=>({...feed.highlights[index],id,tournamentId,tournament:tournamentId==='latest'?'Oslo BK Klubbturnering - 24. desember 2026':'Older tournament',playedAt,startSeconds});
+const sample=(index,id,tournamentId,playedAt,startSeconds)=>({...feed.highlights[index],id,tournamentId,tournament:tournamentId==='latest'?'Oslo BK Klubbturnering - 24. desember 2026':'Older tournament',playedAt,startSeconds,tags:['bank','kick','long-pot','jump'],reviewWarnings:['Possible jump shot — please verify']});
 const fixture={...feed,highlights:[sample(0,'share-old','old','2026-12-16T17:00:00Z',40),sample(1,'share-new-2','latest','2026-12-24T17:00:00Z',10),sample(2,'share-new-1','latest','2026-12-24T17:00:00Z',20)]};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function page(width,height,query=''){
@@ -35,6 +35,9 @@ for(const [width,height] of [[1440,1000],[390,844],[320,568]]){
   await p.until(`${active}?.dataset.id==='share-new-1' && ${active}?.dataset.slot==='1'`);
   assert.deepEqual(await p.ev("[...document.querySelectorAll('.highlight-reel')].slice(1,-1).map(e=>e.dataset.id)"),['share-new-1','share-new-2','share-old']);
   assert.equal(await p.ev("new URLSearchParams(location.search).get('shot')"),'share-new-1');
+  assert.equal(await p.ev("document.querySelectorAll('.shot-tags,.shot-tag,.category-list,.category').length"),0);
+  assert(await p.ev("[...document.querySelectorAll('video')].every(v=>v.getAttribute('aria-label').startsWith('Highlight from '))"));
+  assert(await p.ev("!/BANK SHOT|KICK SHOT|LONG POT|JUMP SHOT|please verify/i.test(document.body.innerText)"));
   const tournament=await p.ev(`(()=>{const reel=${active},title=reel.querySelector('.tournament-name'),players=reel.querySelector('.match-players'),r=title.getBoundingClientRect(),s=getComputedStyle(title);return{text:title.textContent,display:s.display,fontSize:parseFloat(s.fontSize),weight:parseInt(s.fontWeight),left:r.left,right:r.right,top:r.top,bottom:r.bottom,playersTop:players.getBoundingClientRect().top,clipped:title.scrollHeight>title.clientHeight+1,videoHeight:reel.querySelector('video').getBoundingClientRect().height}})()`);
   assert.equal(tournament.text,fixture.highlights[2].tournament);
   assert.notEqual(tournament.display,'none');assert(tournament.fontSize>=16 && tournament.weight>=600);
@@ -68,6 +71,9 @@ for(const [width,height] of [[1440,1000],[390,844],[320,568]]){
   await pause(300);assert(await p.ev("[...document.querySelectorAll('video')].filter(v=>!v.paused).length<=1"));
   if(width>=800){await p.click('[aria-label="Previous highlight"]');await p.until(`${active}?.dataset.id==='share-old' && ${active}?.dataset.slot==='3'`);}
   await p.click('.filter-button');await p.until("!!document.querySelector('.tournament-select')");
+  assert.equal(await p.ev("document.querySelectorAll('.category-list,.category').length"),0);
+  assert(await p.ev("!/Long pots|Banks|Kicks|Jump shots|shot type/i.test(document.querySelector('.filter-panel').innerText)"));
+  await p.capture('filters-'+width);
   assert.deepEqual(await p.ev("[...document.querySelector('.tournament-select').options].map(o=>o.value)"),['','latest','old']);
   await p.ev("const s=document.querySelector('.tournament-select');s.value='old';s.dispatchEvent(new Event('change',{bubbles:true}))");
   await p.click('.apply-filter');await p.until(`document.querySelectorAll('.highlight-reel').length===1 && ${active}?.dataset.id==='share-old'`);

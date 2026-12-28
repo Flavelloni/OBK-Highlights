@@ -20,8 +20,8 @@ import org.obk.highlights.model.Player
 import org.obk.highlights.model.Tournament
 
 @Composable
-fun FilterPanel(players: List<Player>, tournaments: List<Tournament>, player: String?, category: String?, tournament: String?,
-                onPlayer: (String?) -> Unit, onCategory: (String?) -> Unit, onTournament: (String?) -> Unit, onClose: () -> Unit) {
+fun FilterPanel(players: List<Player>, tournaments: List<Tournament>, player: String?, tournament: String?,
+                onPlayer: (String?) -> Unit, onTournament: (String?) -> Unit, onClose: () -> Unit) {
     var search by remember { mutableStateOf("") }
     DisposableEffect(Unit) {
         val handler: (org.w3c.dom.events.Event) -> Unit = { e -> if ((e as org.w3c.dom.events.KeyboardEvent).key == "Escape") onClose() }
@@ -33,11 +33,6 @@ fun FilterPanel(players: List<Player>, tournaments: List<Tournament>, player: St
         Row(Modifier.attrsModifier { classes("panel-heading") }) {
             Column { SpanText("YOUR TABLE. YOUR MOMENT.", Modifier.attrsModifier { classes("eyebrow") }); SpanText("Find your highlights", Modifier.attrsModifier { classes("panel-title") }) }
             Button(onClick = { onClose() }, modifier = Modifier.attrsModifier { classes("icon-button"); attr("aria-label", "Close filters") }) { FaXmark() }
-        }
-        Row(Modifier.attrsModifier { classes("category-list") }) {
-            listOf(null to "All shots", "long-pot" to "Long pots", "bank" to "Banks", "kick" to "Kicks").forEach { (id, label) ->
-                Button(onClick = { onCategory(id) }, modifier = Modifier.attrsModifier { classes("category"); if (id == category) classes("selected"); attr("aria-pressed", (id == category).toString()) }) { SpanText(label) }
-            }
         }
         Column(Modifier.attrsModifier { classes("tournament-filter") }) {
             SpanText("Tournament", Modifier.attrsModifier { classes("filter-label"); id("tournament-label") })

@@ -2,6 +2,7 @@ param(
     [ValidateSet('update', 'reprocess', 'resume', 'review', 'publish', 'check', 'check-cookies', 'cleanup')][string]$Action = 'update',
     [ValidateRange(1, 20)][int]$MaxVideos = 20,
     [string[]]$Batch,
+    [ValidateNotNullOrEmpty()][string[]]$Player,
     [string]$CookiesFile,
     [switch]$SkipReview
 )
@@ -21,6 +22,7 @@ try {
     $pipelineArgs = @('-m', 'pipeline.local', $Action, '--max-videos', $MaxVideos)
     if ($CookiesFile) { $pipelineArgs += @('--cookies-file', $CookiesFile) }
     foreach ($batchPath in $Batch) { $pipelineArgs += @('--batch', $batchPath) }
+    foreach ($playerQuery in $Player) { $pipelineArgs += @('--player', $playerQuery) }
     if ($SkipReview) { $pipelineArgs += '--skip-review' }
     & $pythonExe @pipelineArgs
     if ($LASTEXITCODE -ne 0) {

@@ -16,6 +16,7 @@ These instructions apply to this entire repository on every task.
   pages, components/layouts, components/sections, components/widgets, data, model.
 - The primary experience is video-first, native vertical scroll-snap reels.
   Preserve the full table and pockets; never force a portrait crop of the cloth.
+- Shot categories are internal/review metadata, not public reel labels or filters.
 - Playback is silent: no background music, audio controls or music URLs in feeds.
 - Check phone and desktop layouts, keyboard controls and the GitHub Pages base path.
 
@@ -34,6 +35,8 @@ These instructions apply to this entire repository on every task.
   Show uncertainty warnings to reviewers; never auto-publish review-only clips.
   Between-frame cushion contacts and extrapolated pocket entries are review
   hypotheses, not verified events. Preserve their flags and automatic rejection.
+- Raised-cue jump proposals are experimental and review-only. They do not prove
+  airborne motion; show verification warnings only in review, never auto-publish.
 - Reject corrupt startup frames when learning cloth colour. Zero detected
   shots is an analysis failure, not proof that a match has no highlights.
 - Exclude object balls initially near any pocket, regardless of cue distance,

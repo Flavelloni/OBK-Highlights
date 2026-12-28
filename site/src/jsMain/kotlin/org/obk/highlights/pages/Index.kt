@@ -30,14 +30,13 @@ fun HomePage() {
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     var player by remember { mutableStateOf<String?>(null) }
-    var category by remember { mutableStateOf<String?>(null) }
     var tournament by remember { mutableStateOf<String?>(null) }
     var filtersOpen by remember { mutableStateOf(false) }
     var activeSlot by remember { mutableStateOf(0) }
     var initialId by remember { mutableStateOf(requestedShotId()) }
     var sharedShot by remember { mutableStateOf<Highlight?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    val shots = remember(feed, player, category, tournament) { feed?.highlights.orEmpty().filter { h -> (player == null || h.players.any { it.id == player }) && (category == null || category in h.tags) && (tournament == null || tournament == h.tournamentId) } }
+    val shots = remember(feed, player, tournament) { feed?.highlights.orEmpty().filter { h -> (player == null || h.players.any { it.id == player }) && (tournament == null || tournament == h.tournamentId) } }
     val slots = remember(shots) { reelSlots(shots.size) }
     val active = slots.getOrNull(activeSlot) ?: 0
     fun showSlot(slot: Int, smooth: Boolean = true) {
@@ -133,8 +132,8 @@ fun HomePage() {
         onDispose { document.removeEventListener("visibilitychange", visible) }
     }
     val label = feed?.players?.find { it.id == player }?.name?.substringBefore(' ') ?: "Filters"
-    val filterActive = player != null || category != null || tournament != null
-    AppLayout(label, filterActive, { filtersOpen = true }, { player = null; category = null; tournament = null; showSlot(canonicalSlot(0, shots.size), smooth = false) }) {
+    val filterActive = player != null || tournament != null
+    AppLayout(label, filterActive, { filtersOpen = true }, { player = null; tournament = null; showSlot(canonicalSlot(0, shots.size), smooth = false) }) {
         Box(Modifier.attrsModifier { classes("reels-shell") }) {
             Column(Modifier.attrsModifier { classes("reels"); id("reels"); attr("tabindex", "0"); attr("aria-label", "Oslo Biljardklubb highlights") }) {
                 when {
@@ -147,8 +146,8 @@ fun HomePage() {
                     }
                     shots.isEmpty() -> Column(Modifier.attrsModifier { classes("empty-state") }) {
                         FaFilm(); SpanText(if (filterActive) "No highlights with these filters yet." else "The next great shot is on its way.", Modifier.attrsModifier { classes("empty-title") })
-                        SpanText(if (feed!!.highlights.isEmpty()) "New match highlights will appear here when published." else "Try another player, tournament or shot type.")
-                        if (feed!!.highlights.isNotEmpty()) Button(onClick = { player = null; category = null; tournament = null }) { SpanText("Clear filters") }
+                        SpanText(if (feed!!.highlights.isEmpty()) "New match highlights will appear here when published." else "Try another player or tournament.")
+                        if (feed!!.highlights.isNotEmpty()) Button(onClick = { player = null; tournament = null }) { SpanText("Clear filters") }
                     }
                     else -> slots.forEachIndexed { slot, index -> key("$slot:${shots[index].id}") {
                         val twin = (slot == canonicalSlot(0, shots.size) && activeSlot >= slots.lastIndex-1) ||
@@ -166,7 +165,7 @@ fun HomePage() {
             notice?.let { SpanText(it, Modifier.attrsModifier { classes("reel-notice"); attr("role", "status") }) }
         }
     }
-    if (filtersOpen) FilterPanel(feed?.players.orEmpty(), feed?.tournaments.orEmpty(), player, category, tournament,
-        { player = it }, { category = it }, { tournament = it }, { filtersOpen = false })
+    if (filtersOpen) FilterPanel(feed?.players.orEmpty(), feed?.tournaments.orEmpty(), player, tournament,
+        { player = it }, { tournament = it }, { filtersOpen = false })
     sharedShot?.let { shot -> ShareSheet(shot) { sharedShot = null } }
 }

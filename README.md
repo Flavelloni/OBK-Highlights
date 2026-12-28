@@ -36,6 +36,30 @@ results; no Git commit or website rebuild is needed for new highlights.
 Rejecting every candidate is allowed and marks that recording completed.
 Detection is heuristic, not guaranteed: review is recommended.
 
+### Update matches for specific players
+
+Use the full participant name shown on SportBlox (case/whitespace insensitive),
+or the numeric player ID from their Cuescore profile URL:
+
+```powershell
+.\update-highlights.ps1 -Player 'Umar Hayat Ali' -MaxVideos 3
+.\update-highlights.ps1 -Player 'Umar Hayat Ali','Jan Thomassen' -MaxVideos 3
+.\update-highlights.ps1 -Player '1006549' -MaxVideos 3
+```
+
+Add `-CookiesFile 'C:\Users\H301022\youtube-cookies.txt'` as usual if needed.
+Multiple players mean **any** of those participants, not only matches between
+them. Names are exact, not substring searches; an unknown name/ID stops with a
+clear error before downloading. Filtering happens before the video limit, so
+`-MaxVideos 3` selects up to three matching, unprocessed recordings. The normal
+recent-tournament/lookback limits, exclusions, completed-video skipping and
+manual-review gate still apply. Omitting `-Player` keeps the all-player update.
+
+This filters **matches**, not which participant actually shoots a highlight;
+both players' shots can be proposed for review. It applies only to a new
+`update` batch. Finish an unfinished batch first, and resume it without
+`-Player`: its saved selection is retained and is never silently changed.
+
 To publish automatically without review:
 
 ```powershell
@@ -279,7 +303,8 @@ Java 25 and Kobweb CLI match the shotprediction site. Run `kobweb run` inside
 `site`, then open **http://localhost:8082/OBK-Highlights/**. Only the active reel
 plays; adjacent reels preload metadata, not the whole collection. Playback is silent.
 Player filters select match participants, not an inferred shooter. Filters can
-combine a player, a tournament and a shot type; Home clears all filters.
+combine a player and a tournament; Home clears all filters. Shot categories
+are internal metadata only, not labels or filters on the public website.
 Only tournaments with currently published highlights appear in the selector.
 
 Reels and the tournament selector show the newest tournament first, using its

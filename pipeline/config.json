@@ -15,5 +15,5 @@
   "maxHighlights": 200,
   "maxMediaBytes": 2147483648,
   "maxAgeDays": 0,
-  "pipelineVersion": "6"
+  "pipelineVersion": "7"
 }

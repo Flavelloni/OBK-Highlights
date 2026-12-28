@@ -107,7 +107,12 @@ def export_clip(source, result, pot, corners, directory, identity):
     from pipeline import camera, tracker
     extractor = tracker.load_extractor(ROOT / 'pipeline/vendor')
     info = extractor.probe(source)
-    start = max(0, min(result['motionStart'], pot.get('cueStart') or result['motionStart']) - 1.5)
+    # Segmentation can start late. Preserve the actual stroke, including when
+    # the cue was lost, and show the pre-strike raised-cue evidence for review.
+    beginnings = [result['motionStart']]
+    beginnings.extend(pot[key] for key in ('cueStart', 'objectStart') if pot.get(key) is not None)
+    beginnings.extend(frame['time'] for frame in pot.get('jumpEvidence', {}).get('frames', []))
+    start = max(0, min(beginnings) - 1.5)
     end = min(info['duration'], max(pot['time'] + 1.4, result['motionStart'] + 2.5), result['motionEnd'] + .6)
     if not 2 < end - start < 25: raise ValueError('Invalid highlight duration')
     x0, y0, x1, y1 = camera.crop_bounds(corners, info['width'], info['height'])
@@ -185,7 +190,8 @@ def analyze_match(store, match, directory, cfg, local_source=None, local_report=
             objects=[vn, pn] + image_objects,
             mediaBytes=video.stat().st_size + poster.stat().st_size + sum(p.stat().st_size for p in directory.glob('player-*.jpg')),
             evidence=dict(score=pot['score'], cueDistance=pot['cueDistance'], objectDistance=pot['objectDistance'], cutAngle=pot['cutAngle'],
-                objectInitial=pot['objectInitial'], clearFraction=result['clearFraction'])))
+                objectInitial=pot['objectInitial'], clearFraction=result['clearFraction'],
+                **({'jump': pot['jumpEvidence']} if pot.get('jumpEvidence') else {}))))
     return rows
 
 

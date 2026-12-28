@@ -48,6 +48,9 @@ def review_highlights(result, max_count=5, min_object_pocket_distance=.30):
         if obj is None or len(obj['samples']) < 8 or obj['white'] > .65: continue
         if result['end'] - pot['time'] < .3: continue
         warnings = []
+        if 'jump' in pot.get('tags', []) or pot.get('jumpEvidence'):
+            from pipeline.jump import WARNING
+            warnings.append(WARNING)
         if pot.get('potInferred'):
             warnings.append('Pocket entry inferred from a short approach and disappearance; verify the successful pot')
         if any(e.get('inferred') for e in pot.get('banks',[])+pot.get('kicks',[])):
@@ -75,6 +78,9 @@ def automatic_highlights(result, max_count=5, min_object_pocket_distance=.30):
     by_id = {t['id']: t for t in result['tracks']}
     selected = []
     for pot in result.get('pots', []):
+        # A raised-cue proxy is never evidence for unattended publication,
+        # even when the same pot also qualifies as a long pot or bank.
+        if pot.get('reviewOnly') or pot.get('jumpEvidence') or 'jump' in pot.get('tags', []): continue
         # Rectified coordinates are table-width units (table is 1 x 2).
         # Check every pocket for direct pots/kicks. A bank can be worthwhile
         # even when the object ball starts near a pocket; its other gates remain.

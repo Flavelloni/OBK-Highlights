@@ -21,7 +21,7 @@ fun AppLayout(playerLabel: String, filterActive: Boolean, onFilter: () -> Unit,
             Row(Modifier.attrsModifier { classes("header-controls") }) {
                 Button(onClick = { onFilter() }, modifier = Modifier.attrsModifier {
                     classes("filter-button"); if (filterActive) classes("selected")
-                    attr("aria-label", "Filter highlights by player, tournament and shot type")
+                    attr("aria-label", "Filter highlights by player and tournament")
                 }) { FaSliders(); SpanText(playerLabel) }
             }
         }

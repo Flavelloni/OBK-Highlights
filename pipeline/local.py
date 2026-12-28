@@ -169,8 +169,37 @@ def cleanup_completed_batches():
     return removed
 
 
-def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_review=True):
+def player_query(value):
+    value = ' '.join(discovery.clean_text(str(value)).split())
+    if not value: raise ValueError('Player must be a full name or Cuescore ID, not blank')
+    return value
+
+
+def filter_player_matches(matches, queries):
+    """Select match participants, not an inferred shooter; preserve feed order."""
+    if not queries: return matches
+    queries = [player_query(query) for query in queries]
+    def keys(match):
+        return {' '.join(discovery.clean_text(str(player[key])).split()).casefold()
+                for player in match.get('players', []) for key in ('name', 'id')
+                if player.get(key) is not None}
+    participants = [keys(match) for match in matches]
+    available = set().union(*participants)
+    missing = [query for query in queries if query.casefold() not in available]
+    if missing:
+        raise ValueError('No match participant found for: ' + ', '.join(missing)
+            + '. Use the full SportBlox name or Cuescore ID. Only configured recent tournaments are searched; no downloads started.')
+    requested = {query.casefold() for query in queries}
+    return [match for match, people in zip(matches, participants) if people & requested]
+
+
+def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_review=True, player_filters=None):
     matches = discovery.discover(cfg) if matches is None else matches
+    player_filters = [player_query(query) for query in player_filters or []]
+    matches = filter_player_matches(matches, player_filters)
+    if player_filters:
+        print('Player filter (match participants): ' + ', '.join(player_filters)
+              + f'; {len(matches)} matching recordings discovered.', flush=True)
     ledger = cloud.read('processing/state.json', private=True, default={'videos': {}})
     # A deliberate local run can retry failed GitHub downloads immediately.
     selected = [m for m in matches if (reprocess or ledger['videos'].get(m['videoId'], {}).get('status') != 'complete')
@@ -180,7 +209,7 @@ def stage_batch(cloud, cfg, max_videos, matches=None, reprocess=False, for_revie
     directory = BATCHES / (datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
     directory.mkdir(parents=True)
     batch = dict(schemaVersion=1, createdAt=now(), config=cfg, matches=selected, results={},
-                 reprocess=reprocess, selectionMode='review' if for_review else 'automatic')
+                 reprocess=reprocess, selectionMode='review' if for_review else 'automatic', playerFilters=player_filters)
     write_json(directory / 'batch.json', batch)
     print(f'Batch: {directory}', flush=True)
     process_batch(cloud, directory, batch)
@@ -272,8 +301,12 @@ def main():
     parser.add_argument('--cookies-file', type=Path, help='Authorized Netscape export outside the repository; never saved in batch metadata')
     parser.add_argument('--max-videos', type=int, default=20, choices=range(1, 21))
     parser.add_argument('--batch', type=Path, action='append', default=[])
+    parser.add_argument('--player', type=player_query, action='append', default=[],
+                        help='Update only: exact full participant name or Cuescore ID; repeat to match any selected player')
     parser.add_argument('--skip-review', action='store_true')
     args = parser.parse_args()
+    if args.player and args.action != 'update':
+        parser.error('--player is only supported with update. Resume keeps the saved batch and its player selection unchanged.')
     if args.cookies_file is not None: os.environ['YOUTUBE_COOKIES_FILE'] = str(args.cookies_file.resolve())
     if args.action in ('update', 'reprocess', 'resume', 'check-cookies'):
         from pipeline.youtube_session import cookie_file
@@ -310,7 +343,7 @@ def main():
                 matches = list({m['videoId']:m for path in args.batch for m in load_batch(path)[1]['matches']}.values())
                 if len(matches) > args.max_videos: parser.error('Increase --max-videos to include every recording in the chosen batches')
             directory = stage_batch(cloud, config(), args.max_videos, matches=matches,
-                reprocess=args.action == 'reprocess', for_review=not args.skip_review)
+                reprocess=args.action == 'reprocess', for_review=not args.skip_review, player_filters=args.player)
             if directory is None: return
         directory, batch = load_batch(directory)
         if batch.get('publishedAt'):
