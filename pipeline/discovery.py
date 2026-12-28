@@ -70,6 +70,8 @@ def fetch(url):
 
 def parse_tournaments(html, config, now=None):
     now = now or datetime.now(timezone.utc)
+    excluded_names = {' '.join(clean_text(name).split()).casefold()
+                      for name in config.get('excludedTournamentNames', [])}
     found = {}
     saw_list = False
     for root in flight_objects(html):
@@ -78,6 +80,7 @@ def parse_tournaments(html, config, now=None):
             if not all(key in obj for key in ('id', 'name', 'startsAt', 'organizer', 'status')): continue
             club = obj.get('club') or {}
             if club.get('slug') != config['clubSlug'] and obj['organizer'].casefold() != config['clubName'].casefold(): continue
+            if ' '.join(clean_text(obj['name']).split()).casefold() in excluded_names: continue
             # An ongoing tournament can already have completed match recordings.
             # Match/broadcast gates below still exclude live or unfinished play.
             if obj['status'] not in ('ACTIVE', 'COMPLETED') or obj.get('visibility', 'PUBLIC') != 'PUBLIC': continue

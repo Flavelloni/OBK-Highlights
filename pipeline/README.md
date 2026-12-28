@@ -13,6 +13,8 @@ See the root README for commands, login and resume instructions.
   excluded during ongoing tournaments. Preserves match/player
   names, images and completed broadcast parts. Rejects recordings shared by
   multiple matches without unambiguous timing information.
+  Configured `excludedTournamentNames` are filtered before the recent-tournament
+  limit, using exact names with case/whitespace normalization.
 - `camera.py`: estimates a fixed table across many frames and rejects unstable
   views. Cropping preserves the table and pockets rather than forcing portrait.
   If ordinary and saturation-only masks fail, a brighter-mask retry excludes

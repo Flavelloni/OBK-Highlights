@@ -40,6 +40,39 @@ class DiscoveryTests(unittest.TestCase):
             datetime(2026,12,27,14,tzinfo=timezone.utc))
         self.assertEqual([t['id'] for t in result],['124','123','122'])
 
+    def test_excluded_tournament_does_not_consume_recent_tournament_limit(self):
+        cfg=dict(self.cfg,excludedTournamentNames=['CC Norwegian Doubles'])
+        doubles=dict(self.t,id='125',name='CC Norwegian Doubles',status='ACTIVE',startsAt='2026-12-27T17:00:00Z')
+        classic=dict(self.t,id='124',name='Oslo Christmas Classic 2026',status='ACTIVE',startsAt='2026-12-27T09:00:00Z')
+        older=dict(self.t,id='122',startsAt='2026-12-16T17:00:00Z')
+        result=parse_tournaments(flight({'tournaments':[doubles,classic,self.t,older]}),cfg,
+            datetime(2026,12,28,tzinfo=timezone.utc))
+        self.assertEqual([t['id'] for t in result],['124','123','122'])
+
+    def test_name_exclusions_normalize_case_and_whitespace_but_not_substrings(self):
+        cfg=dict(self.cfg,excludedTournamentNames=['  CC Norwegian   Doubles  '])
+        exact=dict(self.t,id='124',name='cc\tNORWEGIAN doubles ')
+        distinct=dict(self.t,id='125',name='CC Norwegian Doubles - Other event')
+        result=parse_tournaments(flight({'tournaments':[exact,distinct,self.t]}),cfg,
+            datetime(2026,12,28,tzinfo=timezone.utc))
+        self.assertEqual({t['id'] for t in result},{'123','125'})
+
+    def test_name_exclusions_apply_to_active_and_completed_tournaments(self):
+        cfg=dict(self.cfg,excludedTournamentNames=['CC Norwegian Doubles'])
+        for status in ('ACTIVE','COMPLETED'):
+            with self.subTest(status=status):
+                doubles=dict(self.t,name='CC Norwegian Doubles',status=status)
+                self.assertEqual(parse_tournaments(flight({'tournaments':[doubles]}),cfg,
+                    datetime(2026,12,28,tzinfo=timezone.utc)),[])
+
+    def test_omitted_or_empty_name_exclusions_preserve_existing_configurations(self):
+        doubles=dict(self.t,name='CC Norwegian Doubles')
+        for cfg in (self.cfg,dict(self.cfg,excludedTournamentNames=[])):
+            with self.subTest(config=cfg):
+                result=parse_tournaments(flight({'tournaments':[doubles]}),cfg,
+                    datetime(2026,12,28,tzinfo=timezone.utc))
+                self.assertEqual([t['id'] for t in result],['123'])
+
     def test_only_active_and_completed_tournament_statuses_are_eligible(self):
         for status in ('SCHEDULED','UPCOMING','CANCELLED','DRAFT','UNKNOWN','REGISTERING',None):
             with self.subTest(status=status):

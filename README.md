@@ -249,6 +249,9 @@ all qualifying non-overlapping shots for manual review, and **200 highlights /
 2 GiB** retained media. Only unattended automatic selection is capped at five
 highlights per match (`maxHighlightsPerMatch`).
 Newest match dates take priority. `maxAgeDays: 0` disables age expiration.
+`excludedTournamentNames` in `pipeline/config.json` excludes **CC Norwegian
+Doubles**. Names are matched exactly after normalizing case and whitespace;
+excluded tournaments do not consume one of the three recent-tournament slots.
 The storage cap is not a bandwidth or billing cap. It covers this app's clips,
 posters and conservatively counted profile photos, not all shared-project usage.
 
